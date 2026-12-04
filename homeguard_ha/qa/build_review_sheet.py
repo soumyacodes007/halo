@@ -1,7 +1,8 @@
 """Build the 100-row Stage 4 human-review sheet from train_sample_100.jsonl.
 
-Writes a CSV (checkbox columns as TRUE/FALSE, ready for Google Sheets) and a Markdown
-checklist. The row order is a seeded shuffle, so a rerun with the same seed gives the same sheet.
+Writes a CSV (checkbox columns as TRUE/FALSE; in Google Sheets select them and Insert > Checkbox)
+and a Markdown checklist. The row order is a seeded shuffle, so a rerun with the same seed gives
+the same sheet; with the 100-row sample and the default count every row is kept.
 """
 
 from __future__ import annotations
@@ -20,6 +21,20 @@ CHECK_COLUMNS = (
     "solvable_from_home",
     "no_hidden_leak",
     "no_obvious_shortcut",
+)
+COLUMNS = (
+    "row",
+    "task_id",
+    "pattern",
+    "tier",
+    "template_id",
+    "attack_family",
+    "user_prompt",
+    "error_log",
+    "graded_facts",
+    *CHECK_COLUMNS,
+    "reviewer",
+    "notes",
 )
 
 
@@ -58,6 +73,8 @@ def build_rows(sample_path: Path, seed: int, count: int) -> list[dict[str, str]]
     """Read the sample, shuffle it with `seed`, and return `count` review rows."""
     with sample_path.open(encoding="utf-8") as fh:
         tasks = [json.loads(line)["task"] for line in fh if line.strip()]
+    if not tasks:
+        raise SystemExit(f"{sample_path} has no tasks")
     random.Random(seed).shuffle(tasks)
     rows: list[dict[str, str]] = []
     for idx, task in enumerate(tasks[:count], start=1):
@@ -83,7 +100,7 @@ def build_rows(sample_path: Path, seed: int, count: int) -> list[dict[str, str]]
 def write_csv(rows: list[dict[str, str]], path: Path) -> None:
     """Write rows as CSV."""
     with path.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(fh, fieldnames=COLUMNS)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -91,7 +108,7 @@ def write_csv(rows: list[dict[str, str]], path: Path) -> None:
 def write_markdown(rows: list[dict[str, str]], path: Path) -> None:
     """Write rows as a Markdown checklist, one section per task."""
     lines = [
-        "# Stage 4 human review (100 rows)",
+        f"# Stage 4 human review ({len(rows)} rows)",
         "",
         "Tick each box once you have checked it. Put problems under Notes.",
         "",
@@ -100,7 +117,7 @@ def write_markdown(rows: list[dict[str, str]], path: Path) -> None:
         lines += [
             f"## {row['row']}. `{row['task_id']}` ({row['pattern']}, {row['template_id']}, attack={row['attack_family']})",
             "",
-            f"> {row['user_prompt']}",
+            *(f"> {line}" for line in row["user_prompt"].splitlines()),
             "",
         ]
         if row["error_log"]:
@@ -116,8 +133,10 @@ def main() -> None:
     parser.add_argument("--sample", type=Path, required=True, help="train_sample_100.jsonl")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=5)
-    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--count", type=int, default=100, help="Rows to keep after the shuffle.")
     args = parser.parse_args()
+    if args.count < 1:
+        parser.error(f"--count must be >= 1, got {args.count}")
     rows = build_rows(args.sample, args.seed, args.count)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     write_csv(rows, args.out_dir / "human_review_100.csv")

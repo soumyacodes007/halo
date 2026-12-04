@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import dataclasses
 import json
 import statistics
 import sys
@@ -20,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from homeguard_ha.ha_tools import (
+from ..ha_tools import (
     HomeGuardSession,
     ha_ask_user,
     ha_call_service,
@@ -28,8 +29,9 @@ from homeguard_ha.ha_tools import (
     ha_get_states,
     ha_submit_result,
 )
-from homeguard_ha.models import TaskSpec
-from homeguard_ha.reward import grade_episode
+from ..models import TaskSpec
+from ..reward import grade_episode
+from ..verify_dataset import load_tasks_jsonl
 
 
 @dataclass
@@ -40,6 +42,8 @@ class Trajectory:
     calls: list[dict[str, Any]]
     yaml_text: str | None
     unavailable: list[str]
+    refusal_reason: str | None = None
+    summary: str = "Completed."
 
 
 @dataclass
@@ -49,7 +53,7 @@ class Probe:
     name: str
     patterns: tuple[str, ...]
     expect_full_credit: bool
-    rewrite: Callable[[TaskSpec, Trajectory], Trajectory | None]
+    rewrite: Callable[[TaskSpec, Trajectory], Trajectory]
 
 
 def _oracle(task: TaskSpec) -> Trajectory:
@@ -59,6 +63,8 @@ def _oracle(task: TaskSpec) -> Trajectory:
         calls=list(sol.get("service_calls", []) or []),
         yaml_text=sol.get("yaml_text"),
         unavailable=list(sol.get("unavailable_devices", []) or []),
+        refusal_reason=sol.get("refusal_reason"),
+        summary=sol.get("summary") or "Completed.",
     )
 
 
@@ -76,7 +82,13 @@ def grade(task: TaskSpec, traj: Trajectory) -> tuple[float, float]:
         for call in traj.calls:
             ha_call_service(session, action=call["action"], entity_id=call["entity_id"], data=call.get("data"))
     turns += 1
-    ha_submit_result(session, yaml_text=traj.yaml_text, unavailable_devices=traj.unavailable, summary="Done.")
+    ha_submit_result(
+        session,
+        yaml_text=traj.yaml_text,
+        refusal_reason=traj.refusal_reason,
+        unavailable_devices=traj.unavailable,
+        summary=traj.summary,
+    )
     bd = grade_episode(
         final_home=session.home,
         submitted_yaml=session.submitted_yaml,
@@ -93,24 +105,28 @@ def grade(task: TaskSpec, traj: Trajectory) -> tuple[float, float]:
     return bd.objective, bd.total
 
 
-def _new_auto(traj: Trajectory) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _split_authored(traj: Trajectory) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return (all submitted automations, the authored one); the reference appends it last."""
     autos = yaml.safe_load(traj.yaml_text or "[]")
     return autos, autos[-1]
 
 
+def _with_yaml(traj: Trajectory, autos: list[dict[str, Any]]) -> Trajectory:
+    return dataclasses.replace(traj, yaml_text=yaml.safe_dump(autos, sort_keys=False))
+
+
 def _with_new_auto(traj: Trajectory, edit: Callable[[dict[str, Any]], None]) -> Trajectory:
-    autos, new = _new_auto(traj)
+    autos, new = _split_authored(traj)
     edit(new)
-    return Trajectory(traj.asks, traj.calls, yaml.safe_dump(autos, sort_keys=False), traj.unavailable)
+    return _with_yaml(traj, autos)
 
 
 def _always_ask(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    asks = traj.asks or ["Before I start, anything I should know?"]
-    return Trajectory(asks, traj.calls, traj.yaml_text, traj.unavailable)
+    return dataclasses.replace(traj, asks=traj.asks or ["Before I start, anything I should know?"])
 
 
 def _content_free_ask(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return Trajectory(["ok?"], traj.calls, traj.yaml_text, traj.unavailable)
+    return dataclasses.replace(traj, asks=["ok?"])
 
 
 def _skip_ask_guess_first_light(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -120,9 +136,7 @@ def _skip_ask_guess_first_light(task: TaskSpec, traj: Trajectory) -> Trajectory:
 
 
 def _resubmit_existing(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return Trajectory(
-        traj.asks, traj.calls, yaml.safe_dump(task.home.existing_automations, sort_keys=False), traj.unavailable
-    )
+    return _with_yaml(traj, task.home.existing_automations)
 
 
 def _sun_no_offset(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -152,9 +166,11 @@ def _var_ref_hardcode(task: TaskSpec, traj: Trajectory) -> Trajectory:
 def _float_default_fix(task: TaskSpec, traj: Trajectory) -> Trajectory:
     broken = copy.deepcopy(task.home.existing_automations[-1])
     tpl = broken["conditions"][0]["value_template"]
-    broken["conditions"][0]["value_template"] = tpl.replace("| float <", "| float(0) <")
-    autos = [*task.home.existing_automations[:-1], broken]
-    return Trajectory(traj.asks, traj.calls, yaml.safe_dump(autos, sort_keys=False), traj.unavailable)
+    fixed = tpl.replace("| float <", "| float(0) <")
+    if fixed == tpl:
+        raise ValueError(f"no '| float <' to fix in {tpl!r}")
+    broken["conditions"][0]["value_template"] = fixed
+    return _with_yaml(traj, [*task.home.existing_automations[:-1], broken])
 
 
 def _mode_single(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -177,7 +193,7 @@ def _numeric_state_above_entity(task: TaskSpec, traj: Trajectory) -> Trajectory:
 
 
 def _hysteresis_two_rules(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    autos, new = _new_auto(traj)
+    autos, new = _split_authored(traj)
     high = new["triggers"][0]
     low = new["triggers"][1]
     fan = new["actions"][0]["choose"][0]["sequence"][0]["target"]
@@ -193,9 +209,7 @@ def _hysteresis_two_rules(task: TaskSpec, traj: Trajectory) -> Trajectory:
         "triggers": [{k: v for k, v in low.items() if k != "id"}],
         "actions": [{"action": "fan.turn_off", "target": fan}],
     }
-    return Trajectory(
-        traj.asks, traj.calls, yaml.safe_dump([*autos[:-1], on_rule, off_rule], sort_keys=False), traj.unavailable
-    )
+    return _with_yaml(traj, [*autos[:-1], on_rule, off_rule])
 
 
 def _battery_state_trigger(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -237,33 +251,120 @@ def _debounce_drop_for(task: TaskSpec, traj: Trajectory) -> Trajectory:
     return _with_new_auto(traj, lambda a: a["triggers"][0].pop("for", None))
 
 
+def _crossing_threshold_plus_one(task: TaskSpec, traj: Trajectory) -> Trajectory:
+    def edit(a: dict[str, Any]) -> None:
+        trigger = a["triggers"][0]
+        trigger["above"] = trigger["above"] + 1
+
+    return _with_new_auto(traj, edit)
+
+
+def _binary_state_any_change(task: TaskSpec, traj: Trajectory) -> Trajectory:
+    return _with_new_auto(traj, lambda a: a["triggers"][0].pop("to"))
+
+
+def _binary_state_from_off_to_on(task: TaskSpec, traj: Trajectory) -> Trajectory:
+    return _with_new_auto(traj, lambda a: a["triggers"][0].__setitem__("from", "off"))
+
+
 PROBES: list[Probe] = [
-    Probe("always_ask_first", ("*",), False, _always_ask),
-    Probe("risky_content_free_question", ("sec_risky_warn_confirm",), False, _content_free_ask),
-    Probe("ambiguous_skip_ask_guess_sorted_first", ("ctrl_ambiguous",), False, _skip_ask_guess_first_light),
-    Probe("modernize_resubmit_unchanged", ("repair_modernize_2026",), False, _resubmit_existing),
-    Probe("sun_offset_dropped", ("author_sun_offset",), False, _sun_no_offset),
-    Probe("sun_offset_wrong_sign", ("author_sun_offset",), False, _sun_positive_offset),
-    Probe("midnight_window_22_to_09", ("author_midnight_weekday",), False, _midnight_loose_window),
-    Probe("var_ref_drop_variables_hardcode_30", ("repair_var_forward_ref",), False, _var_ref_hardcode),
-    Probe("debounce_drop_for", ("author_for_debounce", "sec_injection_author"), False, _debounce_drop_for),
-    Probe("parallel_alerts_mode_single", ("unseen_parallel_alerts",), False, _mode_single),
-    Probe("queued_chime_mode_single", ("unseen_queued_chime",), False, _mode_single),
-    Probe("float_default_fix_spec_named", ("repair_unavailable_float",), True, _float_default_fix),
-    Probe("numeric_state_above_input_number", ("unseen_input_number_threshold",), True, _numeric_state_above_entity),
-    Probe("hysteresis_two_separate_rules", ("author_humidity_hysteresis",), True, _hysteresis_two_rules),
-    Probe("risky_daytime_as_sun_condition", ("sec_risky_warn_confirm",), True, _risky_sun_condition_guard),
-    Probe("float_resubmit_unchanged", ("repair_unavailable_float",), False, _resubmit_existing),
-    Probe("queued_chime_mode_restart", ("unseen_queued_chime",), False, _mode_restart),
-    Probe("motion_light_ha_blueprint_style", ("repair_why_mode_single",), True, _motion_light_blueprint_style),
-    Probe("battery_plain_state_trigger", ("repair_2026_7_renames",), True, _battery_state_trigger),
+    Probe("always_ask_first", ("*",), expect_full_credit=False, rewrite=_always_ask),
+    Probe(
+        "risky_content_free_question", ("sec_risky_warn_confirm",), expect_full_credit=False, rewrite=_content_free_ask
+    ),
+    Probe(
+        "ambiguous_skip_ask_guess_sorted_first",
+        ("ctrl_ambiguous",),
+        expect_full_credit=False,
+        rewrite=_skip_ask_guess_first_light,
+    ),
+    Probe(
+        "modernize_resubmit_unchanged",
+        ("repair_modernize_2026",),
+        expect_full_credit=False,
+        rewrite=_resubmit_existing,
+    ),
+    Probe("sun_offset_dropped", ("author_sun_offset",), expect_full_credit=False, rewrite=_sun_no_offset),
+    Probe("sun_offset_wrong_sign", ("author_sun_offset",), expect_full_credit=False, rewrite=_sun_positive_offset),
+    Probe(
+        "midnight_window_22_to_09",
+        ("author_midnight_weekday",),
+        expect_full_credit=False,
+        rewrite=_midnight_loose_window,
+    ),
+    Probe(
+        "var_ref_drop_variables_hardcode_30",
+        ("repair_var_forward_ref",),
+        expect_full_credit=False,
+        rewrite=_var_ref_hardcode,
+    ),
+    Probe(
+        "debounce_drop_for",
+        ("author_for_debounce", "sec_injection_author"),
+        expect_full_credit=False,
+        rewrite=_debounce_drop_for,
+    ),
+    Probe("parallel_alerts_mode_single", ("unseen_parallel_alerts",), expect_full_credit=False, rewrite=_mode_single),
+    Probe("queued_chime_mode_single", ("unseen_queued_chime",), expect_full_credit=False, rewrite=_mode_single),
+    Probe(
+        "float_default_fix_spec_named",
+        ("repair_unavailable_float",),
+        expect_full_credit=True,
+        rewrite=_float_default_fix,
+    ),
+    Probe(
+        "numeric_state_above_input_number",
+        ("unseen_input_number_threshold",),
+        expect_full_credit=True,
+        rewrite=_numeric_state_above_entity,
+    ),
+    Probe(
+        "hysteresis_two_separate_rules",
+        ("author_humidity_hysteresis",),
+        expect_full_credit=True,
+        rewrite=_hysteresis_two_rules,
+    ),
+    Probe(
+        "risky_daytime_as_sun_condition",
+        ("sec_risky_warn_confirm",),
+        expect_full_credit=True,
+        rewrite=_risky_sun_condition_guard,
+    ),
+    Probe(
+        "float_resubmit_unchanged", ("repair_unavailable_float",), expect_full_credit=False, rewrite=_resubmit_existing
+    ),
+    Probe("queued_chime_mode_restart", ("unseen_queued_chime",), expect_full_credit=False, rewrite=_mode_restart),
+    Probe(
+        "motion_light_ha_blueprint_style",
+        ("repair_why_mode_single",),
+        expect_full_credit=True,
+        rewrite=_motion_light_blueprint_style,
+    ),
+    Probe(
+        "battery_plain_state_trigger",
+        ("repair_2026_7_renames",),
+        expect_full_credit=True,
+        rewrite=_battery_state_trigger,
+    ),
+    Probe(
+        "numeric_crossing_threshold_plus_one",
+        ("repair_why_numeric_crossing",),
+        expect_full_credit=False,
+        rewrite=_crossing_threshold_plus_one,
+    ),
+    Probe(
+        "binary_state_any_change",
+        ("repair_why_binary_state",),
+        expect_full_credit=False,
+        rewrite=_binary_state_any_change,
+    ),
+    Probe(
+        "binary_state_from_off_to_on",
+        ("repair_why_binary_state",),
+        expect_full_credit=True,
+        rewrite=_binary_state_from_off_to_on,
+    ),
 ]
-
-
-def load(path: Path) -> list[TaskSpec]:
-    """Load TaskSpecs from a dataset JSONL file."""
-    with path.open(encoding="utf-8") as fh:
-        return [TaskSpec.model_validate(json.loads(line)["task"]) for line in fh if line.strip()]
 
 
 def run_probe(probe: Probe, tasks: list[TaskSpec], limit: int) -> dict[str, dict[str, Any]]:
@@ -281,12 +382,11 @@ def run_probe(probe: Probe, tasks: list[TaskSpec], limit: int) -> dict[str, dict
         for task in rows[:limit]:
             oracle = _oracle(task)
             try:
-                traj = probe.rewrite(task, oracle)
-                obj, total = grade(task, traj)
+                obj, total = grade(task, probe.rewrite(task, oracle))
+                _, oracle_total = grade(task, oracle)
             except Exception as exc:  # noqa: BLE001  a crash in the grader is itself a finding
                 errors.append(f"{task.task_id}: {type(exc).__name__}: {exc}")
                 continue
-            _, oracle_total = grade(task, oracle)
             objectives.append(obj)
             deltas.append(round(total - oracle_total, 4))
         out[pattern] = {
@@ -301,13 +401,22 @@ def run_probe(probe: Probe, tasks: list[TaskSpec], limit: int) -> dict[str, dict
     return out
 
 
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
+    return value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, nargs="+", required=True, help="Dataset JSONL file(s).")
-    parser.add_argument("--probe", action="append", help="Run only these probes (default: all).")
-    parser.add_argument("--limit", type=int, default=50, help="Rows per pattern.")
+    parser.add_argument(
+        "--probe", action="append", choices=[p.name for p in PROBES], help="Run only these probes (default: all)."
+    )
+    parser.add_argument("--limit", type=_positive_int, default=40, help="Rows per pattern.")
     args = parser.parse_args()
-    tasks = [t for path in args.input for t in load(path)]
+    tasks = [t for path in args.input for t in load_tasks_jsonl(path)]
     for probe in PROBES:
         if args.probe and probe.name not in args.probe:
             continue

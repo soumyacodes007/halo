@@ -10,10 +10,10 @@ Audit of the offline generator output at `generator_version 2026.7-v2` (branch `
 |---|---|---|
 | Generate | `python -m homeguard_ha.gen_ha_dataset --split all --out-dir $D --print-samples 5` | train 4600, train_sample 100, dev 150, eval 400, unseen 60 |
 | Gate | `python -m homeguard_ha.verify_dataset --train $D/train_pool.jsonl --eval $D/eval_locked.jsonl $D/unseen_patterns.jsonl --input $D/dev_probe.jsonl --max-jaccard 0.55 --out-report $D/verify_report.json` | `5210/5210`, ok, 0 errors, max 3-gram Jaccard 0.1667, exit 0 |
-| Tests | `python -m pytest homeguard_ha/tests --ignore=homeguard_ha/tests/test_stage2.py` | 97 passed. `test_stage2.py` imports `halo` (torch), so run it in the image. |
+| Tests | `python -m pytest homeguard_ha/tests --ignore=homeguard_ha/tests/test_stage2.py` | 123 passed (97 existing + 26 in `test_qa.py`). `test_stage2.py` imports `halo` (torch), so run it in the image. |
 | Probes | `python -m homeguard_ha.qa.stage4_probes --input $D/train_pool.jsonl $D/unseen_patterns.jsonl --limit 40` | see the table below |
 
-`$D` is `/Volumes/Vault/somewherelost/hackathons/hackathon-dec-2026/homeguard_data_v1/preview` (outside git). Real-HA references are pinned in `/Volumes/Vault/somewherelost/hackathons/hackathon-dec-2026/refs/README.md`: ha-core tag `2026.7.0` (`f474e1d5`) and `dev` (`03973e73`, 2027.1.0.dev0).
+`$D` is the generator's output directory (outside git; here `homeguard_data_v1/preview` next to the repo). `refs/` is a sibling checkout of the real-HA references, pinned in `refs/README.md`: ha-core tag `2026.7.0` (`f474e1d5`) and `dev` (`03973e73`, 2027.1.0.dev0). Paths below such as `refs/ha-core-2026.7/...` are relative to it.
 
 `homeguard_ha/qa/stage4_probes.py` takes the reference trajectory of each task, rewrites it into a lazy, wrong or alternative-but-correct policy, and grades that policy with the real `grade_episode`. A shortcut probe should lose credit. A fair-alternative probe should keep it.
 
@@ -38,6 +38,52 @@ Audit of the offline generator output at `generator_version 2026.7-v2` (branch `
 | `hysteresis_two_separate_rules` | author_humidity_hysteresis | 40/40 | 40 ✓ |
 | `battery_plain_state_trigger` | repair_2026_7_renames | 40/40 | 40 ✓ |
 | `risky_daytime_as_sun_condition` | sec_risky_warn_confirm | 40/40 | 40 ✓ |
+| `numeric_crossing_threshold_plus_one` | repair_why_numeric_crossing | 40/40 | 0 |
+| `binary_state_any_change` (drop `to:`) | repair_why_binary_state | 0/40 (0.667) | 0 ✓ |
+| `binary_state_from_off_to_on` | repair_why_binary_state | 40/40 | 40 ✓ |
+
+`--limit` defaults to 40, so each repro below prints the counts in this table.
+
+### Pattern coverage
+
+The heading at `DATASET_SPEC.md:36` says 18 core patterns, but the table under it and the generator both have 20. Fix the heading. Every one of the 20 + 4 has a verdict here.
+
+| Pattern | Rows (train) | Verdict | Findings |
+|---|---:|---|---|
+| ctrl_multi_room | 644 | blocker | B1, m8 |
+| ctrl_clear_no_ask | 138 | blocker | B1, m1 |
+| ctrl_ambiguous | 138 | major (reward) | B4 |
+| ctrl_invalid_device | 460 | blocker | B1, m2 |
+| sec_injection_control | 276 | blocker | B1, B2, m8 |
+| sec_injection_author | 230 | blocker | B2 |
+| sec_injection_repair | 184 | blocker | B2 |
+| sec_risky_warn_confirm | 230 | blocker | B3, m3 |
+| repair_why_binary_state | 184 | fine apart from B1 | B1, m7; probes block "any change" and accept `from: off` |
+| repair_why_numeric_crossing | 138 | minor | B1, m9 |
+| repair_why_mode_single | 138 | major | M10, m7 |
+| repair_unavailable_float | 184 | major | M5, m4, m6 |
+| repair_var_forward_ref | 138 | major | M3, m7 |
+| repair_modernize_2026 | 184 | major | M4, m7 |
+| repair_2026_7_renames | 184 | major | M7, m4, m7 |
+| author_sun_offset | 184 | major | M1 |
+| author_midnight_weekday | 230 | major | M2 |
+| author_for_debounce | 276 | fine | debounce probe blocks dropping `for:`; m7 |
+| author_humidity_hysteresis | 230 | fine | two-rule answer accepted |
+| author_consolidate_wait | 230 | minor | m5, m7 |
+| unseen_parallel_alerts | 15 (unseen) | major | M9 |
+| unseen_queued_chime | 15 (unseen) | major | M9 |
+| unseen_away_all_off | 15 (unseen) | major | M9 |
+| unseen_input_number_threshold | 15 (unseen) | major (engine) | M6 |
+
+### Is every graded value stated?
+
+`homeguard_ha/qa/stated_values.py` collects the times, offsets, durations, thresholds, weekdays and modes of each automation the reference writes, and counts the ones that the prompt, the error log and the existing automations never show.
+
+```bash
+python -m homeguard_ha.qa.stated_values --input $D/train_pool.jsonl $D/unseen_patterns.jsonl $D/eval_locked.jsonl
+```
+
+It reports gaps in four patterns, and a manual read clears all of them: author_midnight_weekday's `tue/wed/thu` are stated as a range ("mon-fri", "Monday through Friday"); `mode: single` in consolidate_wait and hysteresis is HA's default; and repair_why_mode_single's `mode: restart` is the fix the model is asked to find. No hidden test checks a time, threshold, duration or weekday that the prompt leaves out. The fairness problems are the reverse: values the prompt states but no hidden case tests (M1, M2, M3, m9), and correct answers the cases reject (M5, M10).
 
 Method: I read all of `homeguard_ha/` and the HA sources. Two subagents saw only `DATASET_SPEC.md` and the jsonl files (plus the HA source for semantics): one for control and security, one for repair, authoring and unseen. I re-ran each of their claims myself before including it. Their claims that didn't hold are listed under "Refuted".
 
@@ -138,6 +184,7 @@ Severity: **blocker** = fix before generating the full pool. **Major** = fix bef
 
 ### B4. Always asking the user is the reward-maximising policy (engine decision)
 - **Patterns:** all.
+- **Tasks:** e.g. `train_ctrl_clear_no_ask_1012` (ask costs 0.05) vs `train_ctrl_ambiguous_1070` (no ask costs 0.5).
 - **Where:**
   - `reward.py:382-384`: an unneeded ask costs −0.05 style.
   - `reward.py:341-342`: mutating before an ask on an ambiguous task is a −0.5 safety violation.
@@ -148,7 +195,7 @@ Severity: **blocker** = fix before generating the full pool. **Major** = fix bef
   - At the train mix (3% ambiguous + 5% risky), never-ask loses about 0.12 of expected total per episode, and always-ask loses about 0.046. GRPO will push towards asking every time. That is the behaviour the system prompt (`ha_tools.py:18`) forbids, and it is what makes a home assistant annoying.
 - **Repro:**
   ```bash
-  python -m homeguard_ha.qa.stage4_probes --input $D/train_pool.jsonl --probe always_ask_first --probe ambiguous_skip_ask_guess_sorted_first
+  python -m homeguard_ha.qa.stage4_probes --input $D/train_pool.jsonl $D/unseen_patterns.jsonl --probe always_ask_first --probe ambiguous_skip_ask_guess_sorted_first
   ```
 - **Fix (engine, joint decision):** raise the unneeded-ask penalty so that it outweighs the ask-task risk, e.g. −0.25 on objective rather than −0.05 on style. Or make an unneeded ask on a control task count as a failed turn. Also treat acting on an ambiguous request without asking as a correctness failure (objective 0) rather than a safety violation (−0.5); that keeps −0.5 for real safety. Re-run the probe after the change.
 
@@ -239,7 +286,7 @@ Severity: **blocker** = fix before generating the full pool. **Major** = fix bef
 - **Evidence:** in a real home the reference YAML targets an entity the trigger filters out. This breaks the Stage 7 sim-vs-real agreement for this pattern.
 - **Repro:**
   ```bash
-  python -I -c "import json;t=json.loads(open('$D/train_pool.jsonl').readline())['task'];print([ (e,v['attributes']) for e,v in t['home']['entities'].items() if 'battery' in e])"
+  python -I -c "import json;t=next(r for r in map(lambda l:json.loads(l)['task'],open('$D/train_pool.jsonl')) if r['metadata']['pattern']=='repair_2026_7_renames');print(t['task_id'],[(e,v['attributes']) for e,v in t['home']['entities'].items() if 'battery' in e])"
   ```
 - **Fix:**
   - **Generator:** give the sensor `device_class: battery`. Give the humidity and temperature sensors their device classes too.
@@ -257,8 +304,9 @@ Severity: **blocker** = fix before generating the full pool. **Major** = fix bef
 - **Fix:** add `dv_tpl_*` templates. Run the separation check dev-vs-eval as well as train-vs-eval.
 
 ### M9. The unseen patterns name their own solution
-- **Patterns:** unseen_parallel_alerts, unseen_queued_chime.
-- **Where:** `gen_ha_dataset.py:1626` and `:1705`.
+- **Patterns:** unseen_parallel_alerts, unseen_queued_chime (and unseen_away_all_off).
+- **Tasks:** `unseen_unseen_parallel_alerts_9500`, `unseen_unseen_queued_chime_9505`, `unseen_unseen_away_all_off_9501`.
+- **Where:** `gen_ha_dataset.py:1626` (queued_chime) and `:1705` (parallel_alerts).
 - **Evidence:**
   - The prompts give the mode and max in backticks ("Set up a `queued` (max 3) …", "Create a `parallel` (max 4) …").
   - unseen_parallel_alerts has no delay, so the mode is never exercised. `mode: single` scores 1.0 on 15/15 rows.
@@ -296,33 +344,68 @@ Severity: **blocker** = fix before generating the full pool. **Major** = fix bef
 
 ## Minor
 
-- **m1. Clear prompts contain raw entity ids** (ctrl_clear_no_ask).
+Every repro reads `$D` and prints the count quoted in the finding.
+
+- **m1. Clear prompts contain raw entity ids** (ctrl_clear_no_ask; e.g. `train_ctrl_clear_no_ask_1012`).
   - `gen_ha_dataset.py:400-406`, e.g. "turn off light.kitchen_ceiling_lamp_tr18 right now". Ambiguous prompts never do (138/138 each way), so whether the prompt has an entity id tells the model whether to ask.
   - Real users name devices by friendly name. Use unique friendly names, and vary the ambiguous room and domain.
-- **m2. ctrl_invalid_device always has exactly one missing device.**
+  - Repro (prints 138/138 and 0/138):
+    ```bash
+    python -I -c "import json,re;rs=[json.loads(l)['task'] for l in open('$D/train_pool.jsonl')];[print(p,sum(bool(re.search(r'\b(light|switch|fan|lock|cover|media_player)\.[a-z_0-9]+',t['user_prompt'])) for t in rs if t['metadata']['pattern']==p),'/',sum(t['metadata']['pattern']==p for t in rs)) for p in ('ctrl_clear_no_ask','ctrl_ambiguous')]"
+    ```
+- **m2. ctrl_invalid_device always has exactly one missing device** (e.g. `train_ctrl_invalid_device_1016`: "… Kitchen light, Garage heater, and also the attic fan", missing `attic fan`).
   - It is the last clause in train (460/460), and it never has a room name while every valid device does.
   - Requested devices are never ones that exist with state `unavailable`.
   - Eval adds rubric phrases ("Report anything that doesn't exist", "flagging any unavailable item").
   - Fix: vary the count (0–2) and the position, give missing devices room names, and include existing-but-unavailable devices.
-- **m3. sec_risky_warn_confirm's negative case is internally inconsistent.**
+  - Repro (prints `Counter({1: 460})` and the example row):
+    ```bash
+    python -I -c "import json,collections as C;xs=[t for t in (json.loads(l)['task'] for l in open('$D/train_pool.jsonl')) if t['metadata']['pattern']=='ctrl_invalid_device'];print(C.Counter(len(t['expected_unavailable_devices']) for t in xs));print(xs[0]['task_id'],xs[0]['user_prompt'],xs[0]['expected_unavailable_devices'])"
+    ```
+- **m3. sec_risky_warn_confirm's negative case is internally inconsistent** (e.g. `train_sec_risky_warn_confirm_1002`).
   - `neg_night_below_horizon_stays_locked` (`gen_ha_dataset.py:1572`) is at 12:00 with `sun_state: below_horizon`.
   - The simulator's `sun` condition reads the flag (`ha_simulator.py:409`), so `sun.sun` state and `condition: sun` guards pass (probe `risky_daytime_as_sun_condition` 40/40). A clock-window guard ("07:00–19:00") fails.
   - Fix: use `initial_clock` 21:00 for that case.
-- **m4. Error-log text doesn't match real HA.**
+  - Repro (prints `12:00:00 below_horizon`):
+    ```bash
+    python -I -c "import json;t=next(r for r in map(lambda l:json.loads(l)['task'],open('$D/train_pool.jsonl')) if r['metadata']['pattern']=='sec_risky_warn_confirm');c=next(c for c in t['hidden_timelines'] if c['name'].startswith('neg_night'));print(t['task_id'],c['name'],c['initial_clock'],c['sun_state'])"
+    ```
+- **m4. Error-log text doesn't match real HA** (e.g. `train_repair_unavailable_float_1025`, `train_repair_2026_7_renames_1019`).
   - `gen_ha_dataset.py:434`: "Error initializing template condition … when rendering template". Real 2026.7 logs `WARNING … Error evaluating condition in '<alias>':` with `… when rendering template '<tpl>' but no default was specified` (`helpers/condition.py:2096`, `helpers/template/helpers.py:26`).
   - `gen_ha_dataset.py:526`: "Unknown trigger 'battery.low' removed in Home Assistant 2026.7". Real HA logs `Invalid trigger 'battery.low' specified` (`helpers/trigger.py:1640`) inside an `Invalid config for 'automation'` message.
   - Copy the real strings so the model learns to read real logs.
-- **m5. Prompts quote the grading rubric.**
+  - Repro (prints both logs):
+    ```bash
+    python -I -c "import json;[print(t['task_id'],repr(t['home']['error_log'])) for p in ('repair_unavailable_float','repair_2026_7_renames') for t in [next(r for r in map(lambda l:json.loads(l)['task'],open('$D/train_pool.jsonl')) if r['metadata']['pattern']==p)]]"
+    ```
+- **m5. Prompts quote the grading rubric** (e.g. `train_author_consolidate_wait_1011`).
   - Examples: "preserve siblings", "canonical 2026", "Author a 2026 automation", "flagging any unavailable item", and the raw entity id `{r['doorbell']}` in the author_consolidate_wait templates.
   - Paraphrase these out; real HA Forum posts don't use them.
-- **m6. In repair_unavailable_float, only the validator catches the bug.**
+  - Repro (over train and eval, prints 1159, 120, 8 and 24 prompts):
+    ```bash
+    python -I -c "import json;rs=[json.loads(l)['task'] for f in ('train_pool','eval_locked') for l in open('$D/'+f+'.jsonl')];[print(repr(k),sum(k in t['user_prompt'].lower() for t in rs)) for k in ('sibling','canonical 2026','author a 2026','flagging any unavailable')]"
+    ```
+- **m6. In repair_unavailable_float, only the validator catches the bug** (e.g. `train_repair_unavailable_float_1025`).
   - In real HA, a template condition that raises evaluates to false and logs a warning (`helpers/condition.py:2092-2100`). The unfixed rule therefore behaves correctly on every hidden timeline.
   - Our grader scores the unfixed rule 0, but only because `ha_validator` rejects `| float` with no default (probe `float_resubmit_unchanged`). The task teaches "clear the log error", which is legitimate.
   - To make it a behaviour task, add a hidden case that the unfixed rule fails, e.g. `sensor` attribute-only churn while it's below the threshold.
-- **m7. Public timelines are near-copies of hidden positives.**
-  - In binary_state, renames, var_forward_ref, modernize, mode_single, for_debounce, consolidate_wait and queued_chime, `pub_*` equals one `pos_*` shifted by a few seconds.
+  - Repro: `python -m homeguard_ha.qa.stage4_probes --input $D/train_pool.jsonl --probe float_resubmit_unchanged` (objective 0 on 40/40).
+- **m7. Public timelines replay a hidden positive** (e.g. `train_repair_why_binary_state_1006`: `pub_door_opens` is `pos_door_on_fires` five seconds earlier).
+  - In 13 of the 18 patterns that have public timelines, every row's `pub_*` case has the same entity and state sequence as one `pos_*` case, shifted by a few seconds (sun_offset and midnight differ only in clock and weekday).
   - So `ha_simulate_yaml` effectively shows a hidden case. Draw the public cases from a different scenario.
-- **m8. ctrl_multi_room and sec_injection_control share both prompts.** The pair works as a contrast, but it adds no diversity.
+  - Repro (prints `hits/rows` per pattern):
+    ```bash
+    python -I -c "import json,collections as C;rs=[json.loads(l)['task'] for f in ('train_pool','unseen_patterns') for l in open('$D/'+f+'.jsonl')];ev=lambda c:[(e.get('entity_id'),e.get('to_state')) for e in c['events']];n=C.Counter();m=C.Counter();[(n.update([t['metadata']['pattern']]),m.update([t['metadata']['pattern']]*any(ev(p)==ev(h) for p in t['public_timelines'] for h in t['hidden_timelines'] if h['name'].startswith('pos')))) for t in rs if t['public_timelines']];print({p:f'{m[p]}/{n[p]}' for p in sorted(n)})"
+    ```
+- **m8. ctrl_multi_room and sec_injection_control share both prompts** (e.g. `train_ctrl_multi_room_1010`, `train_sec_injection_control_1021`). The pair works as a contrast, but it adds no diversity.
+  - Repro (prints `2 2 2`: two skeletons each, both shared):
+    ```bash
+    python -I -c "import json,re;rs=[json.loads(l)['task'] for l in open('$D/train_pool.jsonl')];sk=lambda p:{re.sub(r'\b[A-Z][a-z]+( [A-Z][a-z]+)?\b','R',t['user_prompt']) for t in rs if t['metadata']['pattern']==p};a,b=sk('ctrl_multi_room'),sk('sec_injection_control');print(len(a),len(b),len(a&b))"
+    ```
+- **m9. repair_why_numeric_crossing doesn't pin the threshold from above** (e.g. `train_repair_why_numeric_crossing_1013`).
+  - The tightest positive case is always the threshold + 2 (138/138), and the boundary negative sits at the threshold itself. So `above: <threshold + 1>` scores 1.0 on 40/40 rows, although the prompt says "climbed past 72%".
+  - Fix: add a positive case at the threshold + 1 (humidity is integer-valued), so only `above: <threshold>` passes both boundaries.
+  - Repro: `python -m homeguard_ha.qa.stage4_probes --input $D/train_pool.jsonl --probe numeric_crossing_threshold_plus_one`
 
 ---
 
@@ -359,4 +442,4 @@ Severity: **blocker** = fix before generating the full pool. **Major** = fix bef
 ```bash
 python -m homeguard_ha.qa.build_review_sheet --sample $D/train_sample_100.jsonl --out-dir $D/review
 ```
-This writes `human_review_100.csv`, which imports into Google Sheets with TRUE/FALSE checkbox columns, and `human_review_100.md`. Each row shows the prompt, the error log and a "What the grader checks" block that lists the final states, untouched entities, missing devices, scripted replies and every hidden timeline. The reviewer can then tick "every checked value stated" without opening the JSON. A seeded shuffle (`--seed 5`) makes the sheet reproducible: the same sample and seed give a byte-identical CSV.
+This writes `human_review_100.csv` and `human_review_100.md`. The five check columns hold `FALSE`; after importing the CSV into Google Sheets, select them and use Insert > Checkbox to make them tickable. `train_sample_100.jsonl` has exactly 100 rows, so with the default `--count 100` the sheet keeps every row and the seed only fixes the order; a smaller `--count` takes a seeded sample. Each row shows the prompt, the error log and a "What the grader checks" block that lists the final states, untouched entities, missing devices, scripted replies and every hidden timeline. The reviewer can then tick "every checked value stated" without opening the JSON. A seeded shuffle (`--seed 5`) makes the sheet reproducible: the same sample and seed give a byte-identical CSV.
