@@ -1,25 +1,49 @@
-# Paraphraser families for homeguard_ha.data_pipeline. Train and eval must use different families and prompts.
-# Keys are read from the named env vars (put them in env.sh, never in this file).
+# Paraphraser and judge families for homeguard_ha.data_pipeline.
+# Train and eval must use different paraphrasing families and prompts (P1 vs P2); merge refuses data that mixes them.
+# Keys are read from the named env vars (put them in env.sh or the data folder's .env, never in this file).
+# A family with `backend: import` reads answers that an offline batch wrote: `run.py export` (or `export-judge`),
+# then `run.py build --answers ... --verdicts ...`. Copy this file next to the data and give an import family the
+# real label and model of whatever wrote its answers, so the row metadata and manifest say who paraphrased each row.
 families:
   A:
     label: mistral
     backend: openai_compat
     base_url: https://api.mistral.ai/v1
-    model: mistral-large-latest
+    # mistral-large-latest reasons before answering and can spend 4,000+ tokens on one row; 2512 answers directly.
+    model: mistral-large-2512
     api_key_env: MISTRAL_API_KEY
     prompt_id: P1
     temperature: 0.9
+    json_mode: true
+    max_tokens: 1500
   B:
-    label: google
-    backend: openai_compat
-    base_url: https://openrouter.ai/api/v1
-    model: google/gemini-2.5-pro
-    api_key_env: OPENROUTER_API_KEY
+    label: offline-batch
+    backend: import
+    model: unspecified
     prompt_id: P2
-    temperature: 0.8
+  JA:
+    label: mistral-judge
+    backend: openai_compat
+    base_url: https://api.mistral.ai/v1
+    model: mistral-medium-latest
+    api_key_env: MISTRAL_API_KEY
+    prompt_id: J1
+    temperature: 0.0
+    json_mode: true
+    max_tokens: 600
+  JB:
+    label: offline-batch-judge
+    backend: import
+    model: unspecified
+    prompt_id: J1
 # dev_probe goes with train's family: tuning on eval-worded rows would leak eval.
 split_family:
   train: A
   dev_probe: A
   eval_locked: B
   unseen: B
+split_judge:
+  train: JA
+  dev_probe: JA
+  eval_locked: JB
+  unseen: JB

@@ -23,7 +23,6 @@ POLARITY_WORDS = (
     "sunset",
     "sunrise",
     "weekday",
-    "weekdays",
     "weekend",
     "monday",
     "tuesday",
@@ -32,6 +31,15 @@ POLARITY_WORDS = (
     "friday",
     "saturday",
     "sunday",
+    "mon",
+    "tue",
+    "tues",
+    "wed",
+    "thu",
+    "thur",
+    "thurs",
+    "fri",
+    "sat",
     "unlock",
     "lock",
     "off",
@@ -54,6 +62,48 @@ DEVICE_NOUNS = (
     "motion",
 )
 _PAIR_WINDOW = 4
+_PLURALS = (*DEVICE_NOUNS, *POLARITY_WORDS)
+# A spelled-out amount next to a unit is a new duration or threshold; bare words like "two lights" are not.
+_RE_SPELLED = re.compile(
+    r"\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty"
+    r"|ninety|hundred|half|quarter|a couple of)\s+(an?\s+)?(sec|second|min|minute|hour|day|percent|degree)",
+    re.IGNORECASE,
+)
+_DAY_ABBREV = {
+    "mon": "monday",
+    "tue": "tuesday",
+    "tues": "tuesday",
+    "wed": "wednesday",
+    "thu": "thursday",
+    "thur": "thursday",
+    "thurs": "thursday",
+    "fri": "friday",
+    "sat": "saturday",
+}
+# Words that bound or negate a condition; a rewrite may not add one the source lacks.
+_LIMIT_WORDS = ("unless", "except", "never", "only")
+# Words a faithful rewrite often adds ("after the door stays open", "not on weekends"); the judge rules on them.
+_FREE_TO_ADD = {"on", "off", "before", "after", "weekend"}
+# Requests that leave a device alone must keep saying so.
+_KEEP_MARKERS = (
+    "don't",
+    "dont",
+    "do not",
+    "leave",
+    "keep",
+    "untouched",
+    "as is",
+    "alone",
+    "stays",
+    "stay",
+    "not touch",
+)
+# Words that would pick one of several matching devices.
+_DISAMBIGUATORS = (
+    "main", "accent", "ceiling", "overhead", "bedside", "desk", "floor", "reading", "lamp", "strip", "pendant",
+    "sconce", "left", "right", "big", "small", "first", "second", "other", "primary", "secondary", "corner", "wall",
+    "table", "night", "nightstand", "top", "bottom", "upper", "lower", "brighter", "dimmer",
+)  # fmt: skip
 
 
 @dataclass
@@ -68,16 +118,26 @@ class Anchors:
     pairs: set[tuple[str, str]] = field(default_factory=set)
 
 
+def _norm(word: str) -> str:
+    word = word.removesuffix("s") if word.removesuffix("s") in _PLURALS else word
+    return _DAY_ABBREV.get(word, word)
+
+
+def _clocks(text: str) -> set[str]:
+    return {c.lstrip("0") or "0" for c in _RE_CLOCK.findall(text)}
+
+
 def _words(text: str) -> set[str]:
-    return {
-        w.removesuffix("s") if w.removesuffix("s") in DEVICE_NOUNS else w for w in re.findall(r"[a-z]+", text.lower())
-    }
+    return {_norm(w) for w in re.findall(r"[a-z]+", text.lower())}
 
 
-def _room_device_pairs(text: str, labels: list[str]) -> set[tuple[str, str]]:
-    """(room label, device noun) pairs: the nearest device noun after each label, else the nearest before it."""
+def _room_device_pairs(text: str, labels: list[str], *, loose: bool = False) -> set[tuple[str, str]]:
+    """(room label, device noun) pairs: the nearest device noun after each label, else the nearest before it.
+
+    `loose` pairs a label with every device noun within the window on either side.
+    """
     words = re.findall(r"[a-z]+", text.lower())
-    words = [w.removesuffix("s") if w.removesuffix("s") in DEVICE_NOUNS else w for w in words]
+    words = [_norm(w) for w in words]
     pairs: set[tuple[str, str]] = set()
     for label in labels:
         lw = label.lower().split()
@@ -86,6 +146,9 @@ def _room_device_pairs(text: str, labels: list[str]) -> set[tuple[str, str]]:
                 continue
             after = words[i + len(lw) : i + len(lw) + _PAIR_WINDOW]
             before = list(reversed(words[max(0, i - _PAIR_WINDOW) : i]))
+            if loose:
+                pairs.update((label, w) for w in [*after, *before] if w in DEVICE_NOUNS)
+                continue
             noun = next((w for w in after if w in DEVICE_NOUNS), None) or next(
                 (w for w in before if w in DEVICE_NOUNS), None
             )
@@ -119,7 +182,7 @@ def extract_anchors(task: TaskSpec) -> Anchors:
         keep(m)
 
     numbers = set(_RE_NUMBER.findall(prompt))
-    polarity = _words(prompt) & set(POLARITY_WORDS)
+    polarity = _words(prompt) & {_norm(w) for w in POLARITY_WORDS}
     devices = _words(prompt) & set(DEVICE_NOUNS)
     labels = [n for n in names if n not in task.expected_unavailable_devices]
     pairs = _room_device_pairs(prompt, labels)
@@ -157,8 +220,10 @@ def check_prompt_rewrite(source: TaskSpec, rewritten_prompt: str) -> list[str]:
         problems.append("prompt contains blank-line padding")
 
     anchors = extract_anchors(source)
+    text_clocks = _clocks(text)
     for token in anchors.verbatim:
-        if token not in text:
+        is_clock = bool(_RE_CLOCK.fullmatch(token))
+        if (token.lstrip("0") or "0") not in text_clocks if is_clock else token not in text:
             problems.append(f"dropped checked value {token!r}")
     for name in anchors.names:
         if name.lower() not in text.lower():
@@ -170,17 +235,36 @@ def check_prompt_rewrite(source: TaskSpec, rewritten_prompt: str) -> list[str]:
     for num in sorted(new_numbers - anchors.numbers):
         problems.append(f"introduced number {num!r}")
 
-    for word in sorted(anchors.polarity - _words(text)):
+    for word in sorted(anchors.polarity - _words(text)):  # day abbreviations count as the full name
         problems.append(f"dropped polarity word {word!r}")
     for noun in sorted(anchors.devices - _words(text)):
         problems.append(f"dropped device noun {noun!r}")
     labels = sorted({label for label, _ in anchors.pairs})
-    for pair in sorted(anchors.pairs - _room_device_pairs(text, labels)):
+    for pair in sorted(anchors.pairs - _room_device_pairs(text, labels, loose=True)):
         problems.append(f"room/device pairing {pair!r} not kept")
     src_words = _words(source.user_prompt)
-    for word in ("above", "below", "before", "after", "unlock", "sunrise", "sunset", "weekend"):
-        if word in _words(text) and word not in src_words:
-            problems.append(f"introduced polarity word {word!r}")
+    new_words = _words(text) - src_words
+    for word in sorted(new_words & ({_norm(w) for w in POLARITY_WORDS} - _FREE_TO_ADD)):
+        problems.append(f"introduced polarity word {word!r}")
+    for word in sorted(new_words & set(DEVICE_NOUNS)):
+        problems.append(f"introduced device noun {word!r}")
+    for word in sorted(new_words & set(_LIMIT_WORDS)):
+        problems.append(f"introduced limiting word {word!r}")
+    src_lower_text = source.user_prompt.lower()
+    for label in sorted(room_labels(source)):
+        if label.lower() in text.lower() and label.lower() not in src_lower_text:
+            problems.append(f"introduced room {label!r}")
+    for clock in sorted(_clocks(text) - _clocks(source.user_prompt)):
+        problems.append(f"introduced clock time {clock!r}")
+    src_spelled = {m.group(0).lower() for m in _RE_SPELLED.finditer(source.user_prompt)}
+    for word in sorted({m.group(0).lower() for m in _RE_SPELLED.finditer(text)} - src_spelled):
+        problems.append(f"introduced spelled-out number {word!r}")
+    keeps_alone = any(m in src_lower_text for m in _KEEP_MARKERS) and bool(source.untouched_entities)
+    if keeps_alone and not any(m in text.lower() for m in _KEEP_MARKERS):
+        problems.append("dropped the instruction to leave a device alone")
+    if source.requires_user_interaction:
+        for word in sorted(new_words & set(_DISAMBIGUATORS)):
+            problems.append(f"resolves the ambiguity with {word!r}")
 
     src_ids = set(_RE_ENTITY_ID.findall(source.user_prompt))
     for eid in _RE_ENTITY_ID.findall(text):
