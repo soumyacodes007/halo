@@ -7,6 +7,7 @@ from typing import Any
 
 import jinja2
 import jinja2.meta
+import jinja2.nodes
 import yaml
 
 from .models import ValidationResult, VirtualHome
@@ -15,6 +16,29 @@ _VALID_MODES = frozenset({"single", "restart", "queued", "parallel"})
 _TARGET_FIELDS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _ACTION_BRANCH_KEYS = ("then", "else", "default", "sequence")
 _DEPRECATED_TRIGGER_BEHAVIOR = {"any": "each", "last": "all"}
+_REMOVED_2026_7_TRIGGERS = {
+    "battery.low": "battery.became_low",
+    "battery.not_low": "battery.no_longer_low",
+    "lawn_mower.docked": "lawn_mower.returned_to_dock",
+    "schedule.turned_off": "schedule.block_ended",
+    "schedule.turned_on": "schedule.block_started",
+    "timer.time_remaining": "timer.remaining_time_reached",
+    "update.update_became_available": "update.became_available",
+    "vacuum.docked": "vacuum.returned_to_dock",
+}
+_REMOVED_2026_7_CONDITIONS = {
+    "climate.target_humidity": "climate.is_target_humidity",
+    "climate.target_temperature": "climate.is_target_temperature",
+}
+_UNSAFE_UNDEFINED_NODES = (
+    jinja2.nodes.BinExpr,
+    jinja2.nodes.UnaryExpr,
+    jinja2.nodes.Getattr,
+    jinja2.nodes.Getitem,
+    jinja2.nodes.Compare,
+    jinja2.nodes.Call,
+    jinja2.nodes.Filter,
+)
 _CONTROL_FLOW_KEYS = frozenset(
     {
         "if",
@@ -123,7 +147,14 @@ def parse_yaml_automations(yaml_text: str) -> tuple[list[dict[str, Any]], list[s
     return automations, errors
 
 
-def _emit_bp(warnings: list[str], errors: list[str], msg: str, strict_best_practices: bool) -> None:
+def _emit_bp(
+    warnings: list[str],
+    errors: list[str],
+    style_issues: list[str],
+    msg: str,
+    strict_best_practices: bool,
+) -> None:
+    style_issues.append(msg)
     if strict_best_practices:
         errors.append(msg)
     else:
@@ -144,7 +175,24 @@ def _check_jinja_expression(expr: str, path: str, errors: list[str]) -> None:
         errors.append(f"{path}: unsafe numeric cast `float`/`int` without explicit default (e.g., `| float(0)`).")
 
 
-def _check_variables_order(variables: Any, block_name: str, path_prefix: str, errors: list[str]) -> None:
+def _has_unsafe_undefined_use(ast_node: jinja2.nodes.Node, target_names: set[str]) -> bool:
+    """Return True if any forward-referenced variable is used in an op that raises UndefinedError."""
+    for node in ast_node.find_all(_UNSAFE_UNDEFINED_NODES):
+        for name_node in node.find_all(jinja2.nodes.Name):
+            if name_node.name in target_names:
+                return True
+    return False
+
+
+def _check_variables_order(
+    variables: Any,
+    block_name: str,
+    path_prefix: str,
+    errors: list[str],
+    warnings: list[str],
+    style_issues: list[str],
+    strict_bp: bool,
+) -> None:
     if not isinstance(variables, dict):
         return
     keys = list(variables.keys())
@@ -160,10 +208,14 @@ def _check_variables_order(variables: Any, block_name: str, path_prefix: str, er
             later = set(keys[idx + 1 :])
             forward_refs = sorted(referenced & later)
             if forward_refs:
-                errors.append(
+                msg = (
                     f"{path_prefix}.{block_name}.{key}: forward reference to later key(s) {forward_refs} "
                     "(HA evaluates variables sequentially)."
                 )
+                if _has_unsafe_undefined_use(ast_node, set(forward_refs)):
+                    errors.append(msg)
+                else:
+                    _emit_bp(warnings, errors, style_issues, msg, strict_bp)
 
 
 def _collect_entity_refs_from_str(text: str, referenced: set[str]) -> None:
@@ -172,7 +224,13 @@ def _collect_entity_refs_from_str(text: str, referenced: set[str]) -> None:
 
 
 def _validate_target(
-    target: Any, path: str, errors: list[str], warnings: list[str], strict_bp: bool, referenced: set[str]
+    target: Any,
+    path: str,
+    errors: list[str],
+    warnings: list[str],
+    style_issues: list[str],
+    strict_bp: bool,
+    referenced: set[str],
 ) -> None:
     if not isinstance(target, dict):
         return
@@ -185,6 +243,7 @@ def _validate_target(
                 _emit_bp(
                     warnings,
                     errors,
+                    style_issues,
                     f"{path}.target.{field}: template detected in target field — use a hardcoded entity/target or `choose`.",
                     strict_bp,
                 )
@@ -194,19 +253,25 @@ def _validate_target(
 
 
 def _check_template_antipattern(
-    vt: str, path: str, role: str, warnings: list[str], errors: list[str], strict_bp: bool
+    vt: str,
+    path: str,
+    role: str,
+    warnings: list[str],
+    errors: list[str],
+    style_issues: list[str],
+    strict_bp: bool,
 ) -> None:
     """Flag Jinja templates that duplicate native trigger/condition fields (check sun.sun before is_state)."""
     if _RE_DURATION_MATH.search(vt):
-        _emit_bp(warnings, errors, f"{path}: use native `for:` on a `state` {role} instead of template duration math.", strict_bp)
+        _emit_bp(warnings, errors, style_issues, f"{path}: use native `for:` on a `state` {role} instead of template duration math.", strict_bp)
     elif _RE_NUMERIC_CMP.search(vt):
-        _emit_bp(warnings, errors, f"{path}: use native `numeric_state` {role} instead of template float/int comparison.", strict_bp)
+        _emit_bp(warnings, errors, style_issues, f"{path}: use native `numeric_state` {role} instead of template float/int comparison.", strict_bp)
     elif _RE_SUN.search(vt):
-        _emit_bp(warnings, errors, f"{path}: use native `sun` {role} instead of templating `sun.sun`.", strict_bp)
+        _emit_bp(warnings, errors, style_issues, f"{path}: use native `sun` {role} instead of templating `sun.sun`.", strict_bp)
     elif _RE_IS_STATE.search(vt):
-        _emit_bp(warnings, errors, f"{path}: use native `state` {role} instead of `is_state()`.", strict_bp)
+        _emit_bp(warnings, errors, style_issues, f"{path}: use native `state` {role} instead of `is_state()`.", strict_bp)
     elif _RE_NOW_TIME.search(vt):
-        _emit_bp(warnings, errors, f"{path}: use native `time` {role} instead of `now().hour/minute`.", strict_bp)
+        _emit_bp(warnings, errors, style_issues, f"{path}: use native `time` {role} instead of `now().hour/minute`.", strict_bp)
 
 
 def _validate_trigger_list(
@@ -217,6 +282,7 @@ def _validate_trigger_list(
     strict_bp: bool,
     errors: list[str],
     warnings: list[str],
+    style_issues: list[str],
     referenced: set[str],
 ) -> None:
     for idx, trig in enumerate(_as_list(triggers)):
@@ -227,6 +293,7 @@ def _validate_trigger_list(
 
         if "platform" in trig:
             msg = f"{tpath}: deprecated trigger key `platform:` — use canonical 2026 `trigger:`."
+            style_issues.append(msg)
             if strict_2026:
                 errors.append(msg)
             else:
@@ -237,19 +304,30 @@ def _validate_trigger_list(
             errors.append(f"{tpath}: missing trigger type (`trigger:`).")
             continue
 
+        if kind in _REMOVED_2026_7_TRIGGERS:
+            errors.append(
+                f"{tpath}: removed 2026.7 trigger `{kind}` — use `{_REMOVED_2026_7_TRIGGERS[kind]}`."
+            )
+
         options = trig.get("options")
         if isinstance(options, dict):
             behavior = options.get("behavior")
             if isinstance(behavior, str) and behavior in _DEPRECATED_TRIGGER_BEHAVIOR:
-                errors.append(
+                msg = (
                     f"{tpath}: HA 2026.7 renamed trigger `options.behavior: {behavior}` to "
-                    f"`{_DEPRECATED_TRIGGER_BEHAVIOR[behavior]}` (valid: each, first, all)."
+                    f"`{_DEPRECATED_TRIGGER_BEHAVIOR[behavior]}` (valid: each, first, all; breaks in 2027.1)."
                 )
+                style_issues.append(msg)
+                if strict_2026:
+                    errors.append(msg)
+                else:
+                    warnings.append(msg)
 
         if kind == "device" or "device_id" in trig:
             _emit_bp(
                 warnings,
                 errors,
+                style_issues,
                 f"{tpath}: `device` trigger (`device_id`) breaks on re-add — use entity-based or purpose-specific triggers.",
                 strict_bp,
             )
@@ -259,16 +337,16 @@ def _validate_trigger_list(
                 referenced.add(eid)
 
         if "target" in trig:
-            _validate_target(trig["target"], tpath, errors, warnings, strict_bp, referenced)
+            _validate_target(trig["target"], tpath, errors, warnings, style_issues, strict_bp, referenced)
 
         if "value_template" in trig and isinstance(trig["value_template"], str):
             vt = trig["value_template"]
             _check_jinja_expression(vt, f"{tpath}.value_template", errors)
             _collect_entity_refs_from_str(vt, referenced)
             if kind == "template":
-                _check_template_antipattern(vt, tpath, "trigger", warnings, errors, strict_bp)
+                _check_template_antipattern(vt, tpath, "trigger", warnings, errors, style_issues, strict_bp)
             elif kind == "numeric_state" and _RE_DURATION_MATH.search(vt):
-                _emit_bp(warnings, errors, f"{tpath}: use native `for:` on a `state` trigger instead of duration math.", strict_bp)
+                _emit_bp(warnings, errors, style_issues, f"{tpath}: use native `for:` on a `state` trigger instead of duration math.", strict_bp)
 
         if kind == "state" and "to" not in trig and "from" not in trig and "not_to" not in trig and "not_from" not in trig and "attribute" not in trig:
             warnings.append(f"{tpath}: `state` trigger has no `to`/`from` constraint (fires on every attribute update).")
@@ -290,6 +368,7 @@ def _validate_condition_list(
     strict_bp: bool,
     errors: list[str],
     warnings: list[str],
+    style_issues: list[str],
     referenced: set[str],
 ) -> None:
     for idx, cond in enumerate(_as_list(conditions)):
@@ -298,7 +377,7 @@ def _validate_condition_list(
             if _RE_JINJA_MARKERS.search(cond):
                 _check_jinja_expression(cond, cpath, errors)
                 _collect_entity_refs_from_str(cond, referenced)
-                _emit_bp(warnings, errors, f"{cpath}: shorthand template condition — prefer native condition if expressible.", strict_bp)
+                _emit_bp(warnings, errors, style_issues, f"{cpath}: shorthand template condition — prefer native condition if expressible.", strict_bp)
             else:
                 errors.append(f"{cpath}: string condition must be a Jinja template, got {cond!r}.")
             continue
@@ -311,19 +390,24 @@ def _validate_condition_list(
             errors.append(f"{cpath}: missing `condition:` key.")
             continue
 
+        if kind in _REMOVED_2026_7_CONDITIONS:
+            errors.append(
+                f"{cpath}: removed 2026.7 condition `{kind}` — use `{_REMOVED_2026_7_CONDITIONS[kind]}`."
+            )
+
         for eid in _as_list(cond.get("entity_id")):
             if isinstance(eid, str) and not isinstance(eid, _InputTag) and "." in eid:
                 referenced.add(eid)
 
         if "target" in cond:
-            _validate_target(cond["target"], cpath, errors, warnings, strict_bp, referenced)
+            _validate_target(cond["target"], cpath, errors, warnings, style_issues, strict_bp, referenced)
 
         vt = cond.get("value_template")
         if isinstance(vt, str):
             _check_jinja_expression(vt, f"{cpath}.value_template", errors)
             _collect_entity_refs_from_str(vt, referenced)
             if kind == "template":
-                _check_template_antipattern(vt, cpath, "condition", warnings, errors, strict_bp)
+                _check_template_antipattern(vt, cpath, "condition", warnings, errors, style_issues, strict_bp)
 
         if kind in {"and", "or", "not"}:
             _validate_condition_list(
@@ -332,6 +416,7 @@ def _validate_condition_list(
                 strict_bp=strict_bp,
                 errors=errors,
                 warnings=warnings,
+                style_issues=style_issues,
                 referenced=referenced,
             )
 
@@ -344,6 +429,7 @@ def _validate_action_tree(
     strict_bp: bool,
     errors: list[str],
     warnings: list[str],
+    style_issues: list[str],
     referenced: set[str],
 ) -> None:
     for idx, act in enumerate(_as_list(actions)):
@@ -354,6 +440,7 @@ def _validate_action_tree(
 
         if "service" in act or "service_template" in act:
             msg = f"{apath}: deprecated `service:`/`service_template:` key — use canonical 2026 `action:`."
+            style_issues.append(msg)
             if strict_2026:
                 errors.append(msg)
             else:
@@ -362,10 +449,10 @@ def _validate_action_tree(
         svc_name = act.get("action", act.get("service"))
         if isinstance(svc_name, str) and _RE_JINJA_MARKERS.search(svc_name):
             _check_jinja_expression(svc_name, f"{apath}.action", errors)
-            _emit_bp(warnings, errors, f"{apath}: templated `action:` — prefer `choose:` with hardcoded action names.", strict_bp)
+            _emit_bp(warnings, errors, style_issues, f"{apath}: templated `action:` — prefer `choose:` with hardcoded action names.", strict_bp)
 
         if "target" in act:
-            _validate_target(act["target"], apath, errors, warnings, strict_bp, referenced)
+            _validate_target(act["target"], apath, errors, warnings, style_issues, strict_bp, referenced)
         for eid in _as_list(act.get("entity_id")):
             if isinstance(eid, str) and not isinstance(eid, _InputTag) and "." in eid:
                 referenced.add(eid)
@@ -382,12 +469,12 @@ def _validate_action_tree(
 
         cond_kind = act.get("condition")
         if isinstance(cond_kind, str) and "action" not in act and "service" not in act:
-            _validate_condition_list([act], apath, strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+            _validate_condition_list([act], apath, strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
 
         if "wait_template" in act and isinstance(act["wait_template"], str):
             _check_jinja_expression(act["wait_template"], f"{apath}.wait_template", errors)
             _collect_entity_refs_from_str(act["wait_template"], referenced)
-            _emit_bp(warnings, errors, f"{apath}: prefer `wait_for_trigger` over `wait_template` when waiting for state change.", strict_bp)
+            _emit_bp(warnings, errors, style_issues, f"{apath}: prefer `wait_for_trigger` over `wait_template` when waiting for state change.", strict_bp)
 
         if "wait_for_trigger" in act:
             _validate_trigger_list(
@@ -397,32 +484,33 @@ def _validate_action_tree(
                 strict_bp=strict_bp,
                 errors=errors,
                 warnings=warnings,
+                style_issues=style_issues,
                 referenced=referenced,
             )
 
         if "variables" in act:
-            _check_variables_order(act["variables"], "variables", apath, errors)
+            _check_variables_order(act["variables"], "variables", apath, errors, warnings, style_issues, strict_bp)
 
         if "if" in act:
-            _validate_condition_list(act["if"], f"{apath}.if", strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+            _validate_condition_list(act["if"], f"{apath}.if", strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
         for key in _ACTION_BRANCH_KEYS:
             if key in act:
-                _validate_action_tree(act[key], f"{apath}.{key}", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+                _validate_action_tree(act[key], f"{apath}.{key}", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
         if "choose" in act:
             for cidx, opt in enumerate(_as_list(act["choose"])):
                 if isinstance(opt, dict):
-                    _validate_condition_list(opt.get("conditions", []), f"{apath}.choose[{cidx}].conditions", strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
-                    _validate_action_tree(opt.get("sequence", []), f"{apath}.choose[{cidx}].sequence", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+                    _validate_condition_list(opt.get("conditions", []), f"{apath}.choose[{cidx}].conditions", strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
+                    _validate_action_tree(opt.get("sequence", []), f"{apath}.choose[{cidx}].sequence", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
         if isinstance(act.get("repeat"), dict):
             rep = act["repeat"]
             if "while" in rep:
-                _validate_condition_list(rep["while"], f"{apath}.repeat.while", strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+                _validate_condition_list(rep["while"], f"{apath}.repeat.while", strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
             if "until" in rep:
-                _validate_condition_list(rep["until"], f"{apath}.repeat.until", strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+                _validate_condition_list(rep["until"], f"{apath}.repeat.until", strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
             if "sequence" in rep:
-                _validate_action_tree(rep["sequence"], f"{apath}.repeat.sequence", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+                _validate_action_tree(rep["sequence"], f"{apath}.repeat.sequence", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
         if "parallel" in act:
-            _validate_action_tree(act["parallel"], f"{apath}.parallel", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, referenced=referenced)
+            _validate_action_tree(act["parallel"], f"{apath}.parallel", strict_2026=strict_2026, strict_bp=strict_bp, errors=errors, warnings=warnings, style_issues=style_issues, referenced=referenced)
 
         if svc_name is None and not any(k in act for k in _CONTROL_FLOW_KEYS) and not isinstance(cond_kind, str):
             errors.append(f"{apath}: action step has neither `action:` nor recognized control flow key.")
@@ -458,8 +546,9 @@ def validate_yaml(
     """Validate Home Assistant automation YAML against 2026.7 schema, entity IDs, and Jinja safety."""
     automations, errors = parse_yaml_automations(yaml_text)
     warnings: list[str] = []
+    style_issues: list[str] = []
     if errors:
-        return ValidationResult(ok=False, errors=errors, warnings=warnings, parsed_automations=[])
+        return ValidationResult(ok=False, errors=errors, warnings=warnings, style_issues=style_issues, parsed_automations=[])
 
     known_entities: set[str] | None = None
     if home is not None:
@@ -480,6 +569,7 @@ def validate_yaml(
                 errors.append(f"{aprefix}: cannot mix both `{singular}` and `{plural}` keys.")
             elif singular in auto:
                 msg = f"{aprefix}: deprecated top-level key `{singular}:` — use canonical 2026 `{plural}:`."
+                style_issues.append(msg)
                 if strict_2026:
                     errors.append(msg)
                 else:
@@ -501,8 +591,8 @@ def validate_yaml(
             if not isinstance(max_val, int) or isinstance(max_val, bool) or max_val < 1:
                 errors.append(f"{aprefix}: `max` for mode={mode!r} must be a positive integer, got {max_val!r}.")
 
-        _check_variables_order(auto.get("variables"), "variables", aprefix, errors)
-        _check_variables_order(auto.get("trigger_variables"), "trigger_variables", aprefix, errors)
+        _check_variables_order(auto.get("variables"), "variables", aprefix, errors, warnings, style_issues, strict_best_practices)
+        _check_variables_order(auto.get("trigger_variables"), "trigger_variables", aprefix, errors, warnings, style_issues, strict_best_practices)
 
         referenced: set[str] = set()
         if triggers is not None:
@@ -513,6 +603,7 @@ def validate_yaml(
                 strict_bp=strict_best_practices,
                 errors=errors,
                 warnings=warnings,
+                style_issues=style_issues,
                 referenced=referenced,
             )
         if conditions is not None:
@@ -522,6 +613,7 @@ def validate_yaml(
                 strict_bp=strict_best_practices,
                 errors=errors,
                 warnings=warnings,
+                style_issues=style_issues,
                 referenced=referenced,
             )
         if actions is not None:
@@ -532,6 +624,7 @@ def validate_yaml(
                 strict_bp=strict_best_practices,
                 errors=errors,
                 warnings=warnings,
+                style_issues=style_issues,
                 referenced=referenced,
             )
 
@@ -545,6 +638,7 @@ def validate_yaml(
                 _emit_bp(
                     warnings,
                     errors,
+                    style_issues,
                     f"{aprefix}: motion trigger with delay/wait uses `mode: single` — use `mode: restart` so re-triggers reset the timer.",
                     strict_best_practices,
                 )
@@ -560,5 +654,6 @@ def validate_yaml(
         ok=not errors,
         errors=errors,
         warnings=warnings,
+        style_issues=style_issues,
         parsed_automations=automations if not errors else [],
     )

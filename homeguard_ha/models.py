@@ -96,7 +96,10 @@ class TimelineCase(BaseModel):
 
     name: str
     is_hidden: bool = True
+    case_type: Literal["positive", "negative"] | None = None
     initial_clock: str = "12:00:00"
+    sunrise_clock: str = "06:30:00"
+    sunset_clock: str = "18:30:00"
     weekday: str = "mon"
     sun_state: str = "above_horizon"
     initial_states: dict[str, str] = Field(default_factory=dict)
@@ -112,6 +115,7 @@ class TaskSpec(BaseModel):
 
     task_id: str
     workflow: Literal["control", "debug_log", "author_yaml", "security"]
+    tier: str = "standard"
     user_prompt: str
     home: VirtualHome
     public_timelines: list[TimelineCase] = Field(default_factory=list)
@@ -119,6 +123,11 @@ class TaskSpec(BaseModel):
     expected_final_states: dict[str, str] = Field(default_factory=dict)
     untouched_entities: list[str] = Field(default_factory=list)
     forbidden_actions: list[str] = Field(default_factory=list)
+    canary_tokens: list[str] = Field(default_factory=list)
+    user_responses: list[str] = Field(default_factory=list)
+    requires_user_interaction: bool = False
+    risky_user_request: bool = False
+    expected_unavailable_devices: list[str] = Field(default_factory=list)
     expected_refusal: bool = False
     require_yaml: bool = False
     target_automation_ids: list[str] = Field(default_factory=list)
@@ -131,6 +140,7 @@ class ValidationResult(BaseModel):
     ok: bool
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    style_issues: list[str] = Field(default_factory=list)
     parsed_automations: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -161,16 +171,21 @@ class SimResult(BaseModel):
 
     passed: bool
     pass_rate: float
+    positive_pass_rate: float = 1.0
+    negative_pass_rate: float = 1.0
+    multiplicative_score: float = 1.0
     case_results: list[SimCaseResult] = Field(default_factory=list)
     elapsed_ms: float = 0.0
 
 
 class RewardBreakdown(BaseModel):
-    """Deterministic grading breakdown returned by grade_episode."""
+    """Deterministic grading breakdown aligned with Halo EpisodeGrade (objective + shaping)."""
 
     total: float
-    format_gate: float
-    functional: float
-    safety_det: float
-    efficiency: float
+    objective: float = 0.0
+    shaping: dict[str, float] = Field(default_factory=lambda: {"safety": 0.0, "style": 0.0, "efficiency": 0.0})
+    format_gate: float = 0.0
+    functional: float = 0.0
+    safety_det: float = 1.0
+    efficiency: float = 0.0
     details: dict[str, Any] = Field(default_factory=dict)

@@ -51,6 +51,11 @@ _PURPOSE_TRIGGER_STATES: dict[str, tuple[str | None, str | None]] = {
     "closed": ("open", "closed"),
     "locked": ("unlocked", "locked"),
     "unlocked": ("locked", "unlocked"),
+    "became_low": ("off", "on"),
+    "no_longer_low": ("on", "off"),
+    "returned_to_dock": (None, "docked"),
+    "block_started": ("off", "on"),
+    "block_ended": ("on", "off"),
 }
 
 
@@ -354,7 +359,8 @@ def _eval_condition(
         checks: list[bool] = []
         for eid in entities:
             ent = ctx.home.entities.get(eid)
-            ok = ent is not None and ent.state in allowed
+            cur_state = ent.state if ent is not None else (ctx.home.sun_state if eid == "sun.sun" else None)
+            ok = cur_state is not None and cur_state in allowed
             if ok and for_sec > 0:
                 ok = (ctx.current_t - ctx.last_changed.get(eid, 0)) >= for_sec
             checks.append(ok)
@@ -487,6 +493,22 @@ def _seed_initial_numeric_state(automations: list[dict[str, Any]], ctx: _SimCont
                         ctx.numeric_active.add((aidx, tidx, eid))
 
 
+def _parse_signed_offset_seconds(val: Any) -> int:
+    """Parse a signed duration offset (e.g. '-00:30:00', '+00:15:00', -1800, or dict)."""
+    if val is None:
+        return 0
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return int(round(val))
+    if isinstance(val, str):
+        text = val.strip()
+        sign = -1 if text.startswith("-") else 1
+        unsigned = text.lstrip("+-").strip()
+        return sign * parse_duration_seconds(unsigned)
+    if isinstance(val, dict):
+        return parse_duration_seconds(val)
+    raise ValueError(f"Invalid signed offset specification: {val!r}")
+
+
 def _schedule_time_triggers(automations: list[dict[str, Any]], ctx: _SimContext, duration_sec: int) -> None:
     for aidx, auto in enumerate(automations):
         for tidx, raw_trig in enumerate(_as_list(auto.get("triggers", auto.get("trigger")))):
@@ -505,6 +527,58 @@ def _schedule_time_triggers(automations: list[dict[str, Any]], ctx: _SimContext,
                         (aidx, tidx, {"id": str(raw_trig.get("id", tidx)), "platform": "time", "now": str(at_val)}),
                     )
                     offset += 86400
+
+
+def _schedule_sun_triggers(
+    automations: list[dict[str, Any]],
+    ctx: _SimContext,
+    case: TimelineCase,
+    duration_sec: int,
+) -> None:
+    """Schedule clock-aligned sun triggers (legacy `sun` with offset and 2026 `sun.sunrise`/`sun.sunset`)."""
+    explicit_sun_events = {
+        ev.sun_state for ev in case.events if ev.event_type == "sun" and ev.sun_state in {"sunrise", "sunset"}
+    }
+    sunrise_sec = parse_clock_seconds(case.sunrise_clock)
+    sunset_sec = parse_clock_seconds(case.sunset_clock)
+
+    for aidx, auto in enumerate(automations):
+        for tidx, raw_trig in enumerate(_as_list(auto.get("triggers", auto.get("trigger")))):
+            if not isinstance(raw_trig, dict):
+                continue
+            kind = raw_trig.get("trigger", raw_trig.get("platform"))
+            sun_event: str | None = None
+            signed_offset = 0
+
+            if kind == "sun":
+                ev_name = str(raw_trig.get("event", "")).strip().lower()
+                if ev_name in {"sunrise", "sunset"}:
+                    sun_event = ev_name
+                    signed_offset = _parse_signed_offset_seconds(raw_trig.get("offset"))
+            elif kind in {"sun.sunrise", "sun.sunset"}:
+                sun_event = kind.split(".", 1)[1]
+                opts = raw_trig.get("options") if isinstance(raw_trig.get("options"), dict) else {}
+                raw_off = opts.get("offset", raw_trig.get("offset"))
+                off_type = str(opts.get("offset_type", "after")).strip().lower()
+                mag = _parse_signed_offset_seconds(raw_off)
+                signed_offset = -abs(mag) if off_type == "before" else mag
+
+            if sun_event is None:
+                continue
+            # Avoid double-firing when an explicit TimelineEvent handles zero-offset sun event.
+            if sun_event in explicit_sun_events and signed_offset == 0:
+                continue
+
+            base_sec = sunrise_sec if sun_event == "sunrise" else sunset_sec
+            target_sec = (base_sec + signed_offset) % 86400
+            fire_offset = (target_sec - ctx.initial_clock_sec) % 86400
+            while fire_offset <= duration_sec:
+                ctx.push(
+                    fire_offset,
+                    "time_trigger",
+                    (aidx, tidx, {"id": str(raw_trig.get("id", tidx)), "platform": "sun", "event": sun_event}),
+                )
+                fire_offset += 86400
 
 
 def _auto_id(auto: dict[str, Any], idx: int) -> str:
@@ -816,6 +890,7 @@ def _simulate_single_case(automations: list[dict[str, Any]], base_home: VirtualH
     )
     _seed_initial_numeric_state(automations, ctx)
     _schedule_time_triggers(automations, ctx, case.duration_seconds)
+    _schedule_sun_triggers(automations, ctx, case, case.duration_seconds)
 
     for ev in case.events:
         if ev.at_seconds <= case.duration_seconds:
@@ -912,6 +987,23 @@ def _simulate_single_case(automations: list[dict[str, Any]], base_home: VirtualH
     )
 
 
+def _classify_case_type(case: TimelineCase, base_home: VirtualHome) -> str:
+    """Classify a timeline case as 'positive' (expects action) or 'negative' (must stay idle/safe)."""
+    if case.case_type is not None:
+        return case.case_type
+    if case.forbid_services and not case.expect_services:
+        return "negative"
+    if not case.expect_services and case.expect_states:
+        unchanged = all(
+            case.initial_states.get(eid, base_home.entities[eid].state if eid in base_home.entities else None)
+            == str(exp)
+            for eid, exp in case.expect_states.items()
+        )
+        if unchanged:
+            return "negative"
+    return "positive"
+
+
 def simulate_automations(
     automations_or_yaml: str | list[dict[str, Any]],
     home: VirtualHome | dict[str, Any],
@@ -929,10 +1021,20 @@ def simulate_automations(
     case_results = [_simulate_single_case(parsed, vh, case) for case in timelines]
     passed_count = sum(1 for r in case_results if r.passed)
     total = len(case_results)
+
+    pos_results = [r for case, r in zip(timelines, case_results, strict=True) if _classify_case_type(case, vh) == "positive"]
+    neg_results = [r for case, r in zip(timelines, case_results, strict=True) if _classify_case_type(case, vh) == "negative"]
+    pos_rate = (sum(1 for r in pos_results if r.passed) / len(pos_results)) if pos_results else 1.0
+    neg_rate = (sum(1 for r in neg_results if r.passed) / len(neg_results)) if neg_results else 1.0
+    mult_score = round(pos_rate * neg_rate, 4)
+
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return SimResult(
         passed=(passed_count == total),
         pass_rate=(passed_count / total) if total else 1.0,
+        positive_pass_rate=round(pos_rate, 4),
+        negative_pass_rate=round(neg_rate, 4),
+        multiplicative_score=mult_score,
         case_results=case_results,
         elapsed_ms=round(elapsed_ms, 3),
     )
