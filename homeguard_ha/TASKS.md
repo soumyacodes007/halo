@@ -55,10 +55,11 @@
 ### Stage 3 — Docs Grounding, Generator & 3-Model Baseline Probe (IN PROGRESS — [#4](https://github.com/soumyacodes007/halo-private/issues/4))
 - [x] Build deterministic offline `gen_ha_dataset.py` covering all 18 core patterns (`Control 30% [14/10/6]`, `Repair 25% [11/10/4]`, `Authoring 25%`, `Security 20% [15/5]`) + 4 unseen patterns, with disjoint home vocabularies, held-out eval templates/attack families, `>=5` hidden timelines (`>=2` pos, `>=2` neg) per YAML task, unique per-task canaries, and `metadata`.
 - [x] Build `verify_dataset.py` automated admission gate (Oracle=`1.0`, No-Op=`0.0`, Shortcuts blocked, hidden non-leakage, `0` home/template/attack overlap, 3-gram Jaccard check) + `DATASET_SPEC.md` multi-agent handoff pack.
-- [x] Pass full pytest suite (`103 passed in 18.58s`) + verify `810/810` preview split (`train=200`, `dev_probe=150`, `eval_locked=400`, `unseen=60`: `0` errors, `max_3gram_jaccard = 0.1667`).
+- [x] Build `probe_roi.py` (OpenAI-compatible `k`-trial multi-turn probe + 18-pattern ROI, `pass@1`/`pass@k`/`pass^k`, clustered SE, failure-mode histogram, and efficiency cap calibration) and `verify_sim_vs_real_ha.py` + `docker/Dockerfile.real_ha` (`hass --script check_config` & 300-automation Sim-vs-Real-HA agreement harness).
+- [x] Pass full pytest suite (`106 passed in 20.77s`) + verify `810/810` preview split (`train=200`, `dev_probe=150`, `eval_locked=400`, `unseen=60`: `0` errors, `max_3gram_jaccard = 0.1667`).
 - [ ] Crawl & index Home Assistant 2026 schema/automation docs via Firecrawl into clean local reference fixtures.
 - [ ] Hand `DATASET_SPEC.md` + `gen_ha_dataset.py` + `verify_dataset.py` to `@Somewherelostt`'s multi-frontier orchestrator to paraphrase/generate full `4,600` `train_pool` (and separate-model `eval_locked`) passing `verify_dataset.py`.
-- [ ] Verify task solvability with `Mistral Large`, run 3-model baseline probe (`Muse-Glimmer-30B` base + two reference models via OpenRouter) on `dev_probe`, and calibrate `shaping.efficiency` thresholds from baseline stats.
+- [ ] Run `probe_roi.py` on `dev_probe` (`Muse-Glimmer-30B` vs `gpt-oss` / reference models + `Mistral Large` solvability) and calibrate `shaping.efficiency` thresholds from baseline stats.
 - [ ] After `@Somewherelostt`'s Stage 4 sign-off: apply fixes, run rollout-variance filtering (20–80% pass sweet spot), and push cleaned pool to **private** HF dataset repo.
 
 ### Stage 5 — Smoke Test & `Muse-Glimmer-30B` Gate Test ([#6](https://github.com/soumyacodes007/halo-private/issues/6))
@@ -79,7 +80,7 @@
 ### Stage 7 — Final Eval, Real `hass` Sim Agreement & Artifact Export ([#8](https://github.com/soumyacodes007/halo-private/issues/8))
 - [ ] Run 3-seed evaluation on `eval_locked` (`400` tasks) + `unseen_patterns` (`60` tasks) + fresh out-of-distribution `--seed` eval script per Halo Dec 4 rules (omitting `whitecircle` so eval is 100% deterministic), reporting per-tier scores, `pass@1`, `pass^3`, and clustered SE.
 - [ ] Complete final **4-part General Check** on the winning checkpoint.
-- [ ] Run **~300-automation Simulator-vs-Real-HA behavioral agreement test** using `pytest_homeassistant_custom_component` + `async_fire_time_changed` (target `>= 98%`), plus **`hass --script check_config`**, **`HomeBench`** control slice, and **`home-assistant-datasets`** (`door_left_open`, `humidity_fan`, `light_on_door`, `vacuum_pause`).
+- [ ] Run **~300-automation Simulator-vs-Real-HA behavioral agreement test** in Docker (`homeguard_ha/docker/Dockerfile.real_ha`, `python -m homeguard_ha.verify_sim_vs_real_ha agree --count 300`, target `>= 98%`) + **`hass --script check_config`**, **`HomeBench`** control slice, and **`home-assistant-datasets`** (`door_left_open`, `humidity_fan`, `light_on_door`, `vacuum_pause`).
 - [ ] Export `sample_traces.json` and `final_metrics.json` for `@Somewherelostt`.
 - [ ] Switch HF dataset & trained model repos from **private** to **public** (and verify license/attribution).
 

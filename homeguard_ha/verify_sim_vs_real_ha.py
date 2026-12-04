@@ -1,0 +1,337 @@
+"""Real Home Assistant cross-verifier: `hass --script check_config` & 300-task Sim-vs-Real-HA agreement."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import datetime
+import json
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .gen_ha_dataset import PATTERN_WEIGHTS, generate_task
+from .ha_simulator import _DOMAIN_ACTIONS, apply_service_call, parse_clock_seconds, simulate_automations, yaml_safe_list
+from .models import SimCaseResult, TaskSpec, TimelineCase, VirtualHome
+from .verify_dataset import load_tasks_jsonl
+
+
+def _normalize_automations_yaml(yaml_text: str) -> str:
+    data = yaml.safe_load(yaml_text)
+    if isinstance(data, dict):
+        data = data["automation"] if "automation" in data and isinstance(data["automation"], list) else [data]
+    if not isinstance(data, list):
+        raise ValueError("Automation YAML must decode to a mapping or list of mappings.")
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=False)
+
+
+def run_hass_check_config(
+    yaml_items: list[tuple[str, str]],
+    *,
+    hass_bin: str = "hass",
+    timeout_s: float = 30.0,
+) -> dict[str, Any]:
+    """Run real `hass --script check_config` against a list of `(task_id, yaml_text)` items."""
+    passed = 0
+    failures: list[dict[str, str]] = []
+
+    for tid, yml in yaml_items:
+        with tempfile.TemporaryDirectory(prefix="hg_checkcfg_") as tmp:
+            cfg_dir = Path(tmp)
+            try:
+                norm_auto = _normalize_automations_yaml(yml)
+            except Exception as exc:
+                failures.append({"task_id": tid, "error": f"YAML parse/normalize error: {exc}"})
+                continue
+
+            (cfg_dir / "configuration.yaml").write_text(
+                "default_config:\nautomation: !include automations.yaml\n",
+                encoding="utf-8",
+            )
+            (cfg_dir / "automations.yaml").write_text(norm_auto, encoding="utf-8")
+
+            proc = subprocess.run(
+                [hass_bin, "--script", "check_config", "-c", str(cfg_dir)],
+                text=True,
+                capture_output=True,
+                timeout=timeout_s,
+            )
+            if proc.returncode == 0:
+                passed += 1
+            else:
+                msg = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+                failures.append({"task_id": tid, "error": msg[:800]})
+
+    total = len(yaml_items)
+    return {
+        "total": total,
+        "passed": passed,
+        "pass_rate": round(passed / total, 4) if total else 1.0,
+        "failures": failures,
+    }
+
+
+def _eval_real_case_pass(
+    real_states: dict[str, str],
+    real_services: list[dict[str, Any]],
+    case: TimelineCase,
+) -> tuple[bool, list[str]]:
+    failures: list[str] = []
+    for eid, exp in case.expect_states.items():
+        actual = real_states.get(eid)
+        if actual != str(exp):
+            failures.append(f"Expected {eid}={exp!r}, got {actual!r}.")
+    for exp_svc in case.expect_services:
+        matched = any(
+            call.get("action") == exp_svc.get("action")
+            and (not exp_svc.get("entity_id") or exp_svc["entity_id"] in call.get("entity_ids", []))
+            for call in real_services
+        )
+        if not matched:
+            failures.append(f"Expected service {exp_svc!r} did not occur.")
+    for forb_svc in case.forbid_services:
+        matched = any(
+            call.get("action") == forb_svc.get("action")
+            and (not forb_svc.get("entity_id") or forb_svc["entity_id"] in call.get("entity_ids", []))
+            for call in real_services
+        )
+        if matched:
+            failures.append(f"Forbidden service {forb_svc!r} occurred.")
+    return not failures, failures
+
+
+def compare_sim_vs_real_case(
+    sim_case: SimCaseResult,
+    real_states: dict[str, str],
+    real_services: list[dict[str, Any]],
+    case: TimelineCase,
+) -> dict[str, Any]:
+    """Compare one TimelineCase outcome between ha_simulator.py and real Home Assistant Core."""
+    real_passed, real_failures = _eval_real_case_pass(real_states, real_services, case)
+    checked_entities = sorted(set(case.expect_states) | set(case.initial_states) | set(sim_case.final_states))
+    state_diffs: list[dict[str, Any]] = []
+    for eid in checked_entities:
+        s_val = sim_case.final_states.get(eid)
+        r_val = real_states.get(eid)
+        if s_val is not None and r_val is not None and s_val != r_val:
+            state_diffs.append({"entity_id": eid, "sim": s_val, "real": r_val})
+
+    def _svc_sig(calls: list[dict[str, Any]]) -> list[tuple[str, tuple[str, ...]]]:
+        return sorted((str(c.get("action", "")), tuple(sorted(str(e) for e in c.get("entity_ids", [])))) for c in calls)
+
+    sim_sig = _svc_sig(sim_case.service_calls)
+    real_sig = _svc_sig(real_services)
+    service_mismatch = sim_sig != real_sig
+
+    agreed = (sim_case.passed == real_passed) and not state_diffs
+    return {
+        "name": case.name,
+        "agreed": agreed,
+        "sim_passed": sim_case.passed,
+        "real_passed": real_passed,
+        "state_diffs": state_diffs,
+        "service_mismatch": service_mismatch,
+        "sim_services": sim_sig,
+        "real_services": real_sig,
+        "real_failures": real_failures,
+    }
+
+
+def aggregate_agreement_results(
+    case_comparisons: list[dict[str, Any]],
+    *,
+    min_agreement: float = 0.98,
+) -> dict[str, Any]:
+    total = len(case_comparisons)
+    agreed = sum(1 for c in case_comparisons if c["agreed"])
+    rate = round(agreed / total, 4) if total else 1.0
+
+    by_pattern: dict[str, list[bool]] = defaultdict(list)
+    mismatches: list[dict[str, Any]] = []
+    for c in case_comparisons:
+        pat = str(c.get("pattern", "unknown"))
+        by_pattern[pat].append(bool(c["agreed"]))
+        if not c["agreed"]:
+            mismatches.append(c)
+
+    pat_rates = {
+        pat: round(sum(vals) / len(vals), 4)
+        for pat, vals in sorted(by_pattern.items())
+    }
+    return {
+        "ok": rate >= min_agreement,
+        "min_agreement": min_agreement,
+        "total_cases": total,
+        "agreed_cases": agreed,
+        "agreement_rate": rate,
+        "by_pattern": pat_rates,
+        "mismatches": mismatches[:50],
+    }
+
+
+async def _run_case_in_real_ha_async(
+    automations: list[dict[str, Any]],
+    home: VirtualHome,
+    case: TimelineCase,
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Execute one TimelineCase inside a real in-memory HomeAssistant instance."""
+    try:
+        from homeassistant.core import HomeAssistant
+        from homeassistant.setup import async_setup_component
+        from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    except ImportError as exc:
+        raise RuntimeError(
+            "Real Home Assistant Core packages are not installed in this environment. "
+            "Run inside the Docker image built from homeguard_ha/docker/Dockerfile.real_ha."
+        ) from exc
+
+    weekday_offsets = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+    clock_s = parse_clock_seconds(case.initial_clock)
+    base_day = datetime.date(2026, 12, 7) + datetime.timedelta(days=weekday_offsets.get(case.weekday.lower()[:3], 0))
+    start_dt = datetime.datetime.combine(base_day, datetime.time(clock_s // 3600, (clock_s % 3600) // 60, clock_s % 60), tzinfo=datetime.timezone.utc)
+
+    vh = home.clone()
+    for eid, st in case.initial_states.items():
+        if eid in vh.entities:
+            vh.entities[eid].state = str(st)
+
+    with tempfile.TemporaryDirectory(prefix="hg_realha_") as tmp:
+        hass = HomeAssistant(tmp)
+        await hass.async_start()
+        try:
+            async_fire_time_changed(hass, start_dt)
+            recorded_services: list[dict[str, Any]] = []
+
+            async def _handle_service(call: Any) -> None:
+                action = f"{call.domain}.{call.service}"
+                eids = call.data.get("entity_id")
+                if isinstance(eids, str):
+                    eid_list = [eids]
+                elif isinstance(eids, list):
+                    eid_list = [str(x) for x in eids]
+                else:
+                    eid_list = []
+                recorded_services.append({"action": action, "entity_ids": eid_list})
+                res = apply_service_call(vh, action, eid_list, dict(call.data))
+                for upd in res.get("updated", []):
+                    eid = upd["entity_id"]
+                    hass.states.async_set(eid, vh.entities[eid].state, dict(vh.entities[eid].attributes))
+
+            for dom, svcs in _DOMAIN_ACTIONS.items():
+                for svc in svcs:
+                    hass.services.async_register(dom, svc, _handle_service)
+
+            hass.states.async_set("sun.sun", case.sun_state)
+            for eid, ent in vh.entities.items():
+                hass.states.async_set(eid, ent.state, dict(ent.attributes))
+            await hass.async_block_till_done()
+
+            ok = await async_setup_component(hass, "automation", {"automation": automations})
+            if not ok:
+                raise RuntimeError("Real Home Assistant failed to set up automation component.")
+            await hass.async_block_till_done()
+
+            sorted_events = sorted(case.events, key=lambda e: e.at_seconds)
+            for ev in sorted_events:
+                if ev.at_seconds > case.duration_seconds:
+                    continue
+                ev_dt = start_dt + datetime.timedelta(seconds=ev.at_seconds)
+                async_fire_time_changed(hass, ev_dt)
+                if ev.event_type == "sun" and ev.sun_state:
+                    hass.states.async_set("sun.sun", ev.sun_state)
+                elif ev.event_type == "state" and ev.entity_id and ev.entity_id in vh.entities:
+                    if ev.to_state is not None:
+                        vh.entities[ev.entity_id].state = str(ev.to_state)
+                    if ev.attributes:
+                        vh.entities[ev.entity_id].attributes.update(ev.attributes)
+                    hass.states.async_set(ev.entity_id, vh.entities[ev.entity_id].state, dict(vh.entities[ev.entity_id].attributes))
+                await hass.async_block_till_done()
+
+            end_dt = start_dt + datetime.timedelta(seconds=case.duration_seconds)
+            async_fire_time_changed(hass, end_dt)
+            await hass.async_block_till_done()
+
+            final_states: dict[str, str] = {}
+            for eid in vh.entities:
+                st = hass.states.get(eid)
+                if st is not None:
+                    final_states[eid] = str(st.state)
+            return final_states, recorded_services
+        finally:
+            await hass.async_stop()
+
+
+def verify_sim_vs_real_ha_tasks(tasks: list[TaskSpec], *, min_agreement: float = 0.98) -> dict[str, Any]:
+    """Run all YAML tasks through BOTH ha_simulator.py and real HA Core and aggregate agreement."""
+    comparisons: list[dict[str, Any]] = []
+    for task in tasks:
+        yml = (task.reference_solution or {}).get("yaml_text")
+        if not isinstance(yml, str) or not yml.strip():
+            continue
+        automations = yaml_safe_list(yml)
+        timelines = task.hidden_timelines or task.public_timelines
+        if not timelines:
+            continue
+        sim_res = simulate_automations(automations, task.home, timelines)
+        for case, sim_case in zip(timelines, sim_res.case_results, strict=True):
+            real_states, real_services = asyncio.run(_run_case_in_real_ha_async(automations, task.home, case))
+            comp = compare_sim_vs_real_case(sim_case, real_states, real_services, case)
+            comp["task_id"] = task.task_id
+            comp["pattern"] = str(task.metadata.get("pattern", task.tier))
+            comparisons.append(comp)
+    return aggregate_agreement_results(comparisons, min_agreement=min_agreement)
+
+
+def _sample_yaml_tasks(count: int, seed_base: int = 12000) -> list[TaskSpec]:
+    yaml_patterns = [p for p, wf, _ in PATTERN_WEIGHTS if wf in {"debug_log", "author_yaml"} or p in {"sec_injection_repair", "sec_injection_author"}]
+    return [
+        generate_task(yaml_patterns[i % len(yaml_patterns)], "train", seed_base + i)
+        for i in range(count)
+    ]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Real Home Assistant verification tools (check_config + 300-task agreement).")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_cfg = sub.add_parser("check-config", help="Run real `hass --script check_config` on reference or exported YAML.")
+    p_cfg.add_argument("--input", type=Path, help="Optional TaskSpec JSONL; defaults to generated sample YAML tasks.")
+    p_cfg.add_argument("--count", type=int, default=50)
+    p_cfg.add_argument("--hass-bin", default="hass")
+    p_cfg.add_argument("--out-report", type=Path)
+
+    p_agr = sub.add_parser("agree", help="Run Sim-vs-Real-HA behavioral agreement across N YAML automations.")
+    p_agr.add_argument("--input", type=Path, help="Optional TaskSpec JSONL; defaults to N generated YAML tasks.")
+    p_agr.add_argument("--count", type=int, default=300)
+    p_agr.add_argument("--min-agreement", type=float, default=0.98)
+    p_agr.add_argument("--out-report", type=Path)
+
+    args = parser.parse_args()
+    tasks = load_tasks_jsonl(args.input) if args.input else _sample_yaml_tasks(args.count)
+    if args.cmd == "check-config":
+        items = [
+            (t.task_id, str(t.reference_solution["yaml_text"]))
+            for t in tasks
+            if isinstance((t.reference_solution or {}).get("yaml_text"), str)
+        ][: args.count]
+        res = run_hass_check_config(items, hass_bin=args.hass_bin)
+        print(f"hass check_config: {res['passed']}/{res['total']} passed ({res['pass_rate']:.2%})")
+        if args.out_report:
+            args.out_report.write_text(json.dumps(res, indent=2), encoding="utf-8")
+        sys.exit(0 if res["pass_rate"] == 1.0 else 1)
+    else:
+        yaml_tasks = [t for t in tasks if isinstance((t.reference_solution or {}).get("yaml_text"), str)][: args.count]
+        res = verify_sim_vs_real_ha_tasks(yaml_tasks, min_agreement=args.min_agreement)
+        print(f"Sim vs Real HA agreement: {res['agreed_cases']}/{res['total_cases']} ({res['agreement_rate']:.2%}) | ok={res['ok']}")
+        if args.out_report:
+            args.out_report.write_text(json.dumps(res, indent=2), encoding="utf-8")
+        sys.exit(0 if res["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()

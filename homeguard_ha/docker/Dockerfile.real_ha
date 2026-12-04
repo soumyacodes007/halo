@@ -1,0 +1,26 @@
+# Reproducible Real Home Assistant Core Verification Container
+#
+# Build (from repo root C:\Users\soumy\Desktop\halo-private):
+#   docker build -f homeguard_ha/docker/Dockerfile.real_ha -t homeguard-real-ha .
+#
+# Run real `hass --script check_config` check:
+#   docker run --rm homeguard-real-ha python -m homeguard_ha.verify_sim_vs_real_ha check-config --count 50
+#
+# Run 300-automation Simulator-vs-Real-HA behavioral agreement check (>= 98% target):
+#   docker run --rm homeguard-real-ha python -m homeguard_ha.verify_sim_vs_real_ha agree --count 300 --min-agreement 0.98
+
+FROM python:3.13-slim
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    "homeassistant==2026.7.*" \
+    "pytest-homeassistant-custom-component" \
+    "pyyaml" \
+    "pydantic" \
+    "jinja2"
+
+COPY homeguard_ha /app/homeguard_ha
+
+ENV PYTHONPATH=/app
+CMD ["python", "-m", "homeguard_ha.verify_sim_vs_real_ha", "agree", "--count", "300"]
