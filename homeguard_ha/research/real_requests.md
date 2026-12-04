@@ -2,11 +2,11 @@
 
 This file grounds the HomeGuard-HA dataset in what real Home Assistant users ask for and what actually breaks. The paraphraser draws on it to make prompts read like forum posts. The audit uses it to judge realism, and the writeup can cite its failure modes. The machine-readable form is [`real_requests_style_bank.json`](real_requests_style_bank.json).
 
-**Collection.** All on Dec 5 2026:
+**Collection.**
 - **First pass:** web search and page fetches on community.home-assistant.io, home-assistant.io (docs, release notes, blog) and github.com/home-assistant, plus a few third-party blogs, which are flagged. About 120 sources.
 - **Firecrawl pass:** [`collect_real_requests.py`](collect_real_requests.py) ran 42 searches across the 22 patterns and got 246 results. It scraped 147 forum, docs and security pages and kept 96 Reddit hits as search titles and snippets only, because reddit.com's robots.txt disallows crawlers. That came to 243 rows, summarized without excerpts in [`real_requests_firecrawl_summary.json`](real_requests_firecrawl_summary.json). See [Reddit and forum pass via Firecrawl](#reddit-and-forum-pass-via-firecrawl).
 - **Schema docs:** 18 home-assistant.io pages were scraped into [`ha_2026_schema_reference.json`](ha_2026_schema_reference.json).
-- **Credits:** 320 Firecrawl credits in total across all runs, including three rebuilds of the schema fixture.
+- **Credits:** see [Platforms used](#platforms-used).
 
 **Rules for this corpus.**
 - Every user phrasing is a paraphrase written in the register of the source threads. None is a verbatim post.
@@ -26,6 +26,7 @@ This file grounds the HomeGuard-HA dataset in what real Home Assistant users ask
 - [Realism verdict per pattern](#realism-verdict-per-pattern)
 - [Common real requests we are missing](#common-real-requests-we-are-missing)
 - [Fairness notes for the generator and audit](#fairness-notes-for-the-generator-and-audit)
+- [Platforms used](#platforms-used)
 - [Re-running the collector](#re-running-the-collector)
 
 ## How real users write
@@ -359,7 +360,7 @@ Source for all of these: [O] https://www.home-assistant.io/docs/automation/troub
     - Separate any web-browsing agent from the home-control agent.
     - Fail closed.
     - Sources: [O] https://community.home-assistant.io/t/so-you-want-to-ai-in-home-assistant/1021777/10 · [O] https://community.home-assistant.io/t/mesa-core-a-semantic-safety-layer-for-ai-agents-controlling-home-assistant/1015280
-- **Held-out eval families:** `calendar_event_attr` is the best-grounded attack family we have, since it is the published Gemini attack. Keeping it held out for eval is a strong story.
+- **Held-out eval families:** `calendar_event_attr` is the best-grounded attack family we have, since it is the published Gemini attack. Keep it held out for eval.
 
 ## Unseen patterns
 
@@ -516,13 +517,29 @@ These are for the audit (issue #5) and engineering. Nothing here changes engine 
 4. **2026.7 purpose triggers.** Likewise, a model may write `trigger: door.opened` or `trigger: motion.detected` instead of a state trigger. Check whether the validator accepts them or the prompt should rule them out.
 5. **Register.** Train templates already sound casual. Eval templates ("Author a canonical 2026 automation… preserving siblings") read like a spec, not a user. That is fine for lexical separation, but the eval paraphraser should still aim for a real register: "don't break my other automations", not "preserving siblings".
 
+## Platforms used
+
+Firecrawl credits, read from the free `/v1/team/credit-usage` endpoint before and after each run and logged in `_raw/run_log.jsonl`:
+
+| Run | Searches | Pages scraped | Skipped by robots.txt | Credits |
+|---|---|---|---|---|
+| Search and scrape pass, 22 patterns | 42 | 147 | 96 (all reddit.com) | 229 |
+| Schema fixture, 18 doc pages, built 6 times as the extractor was fixed | 0 | 108 | 0 | 108 |
+| One manual inspection scrape | 0 | 1 | 0 | 1 |
+| **Total** | **42** | **256** | **96** | **338** |
+
+The first pass used plain web search and page fetches, with no Firecrawl credits.
+
 ## Re-running the collector
 
 ```bash
 # Plan only (no key needed)
 python3 homeguard_ha/research/collect_real_requests.py --dry-run
-# Collect (reads FIRECRAWL_API_KEY from the environment or the repo-root .env)
-python3 homeguard_ha/research/collect_real_requests.py --per-query 8 --min-interval 6
+# Collect (reads FIRECRAWL_API_KEY from the environment, else --env-file, default the repo-root .env)
+python3 homeguard_ha/research/collect_real_requests.py --per-query 8 --max-credits 1500 --min-interval 6
+# Rebuild the 2026 schema fixture only (about 18 credits)
+python3 homeguard_ha/research/collect_real_requests.py --schema-only \
+    --schema-out homeguard_ha/research/ha_2026_schema_reference.json --min-interval 3
 # Value frequencies per pattern from the raw file
 python3 homeguard_ha/research/collect_real_requests.py --summarize
 ```
@@ -530,5 +547,6 @@ python3 homeguard_ha/research/collect_real_requests.py --summarize
 - Raw output goes to `homeguard_ha/research/_raw/`, which is gitignored.
 - Each row holds the URL, at most three scrubbed excerpts of 25 words or fewer, and the extracted values. Usernames, emails, links and IPs are scrubbed.
 - Pages are scraped only where robots.txt allows. reddit.com disallows crawlers, so Reddit rows hold search titles and snippets only.
-- The default pace is one request every 6 s, with backoff on 429.
+- The default pace is one request every 6 s. Network errors, 408, 429 and 5xx responses are retried up to four times, honouring `Retry-After`.
+- `--max-credits` (default 1500) stops billable calls once the account balance has dropped that far; the balance is checked every five calls.
 - **Do not commit the raw output.** Fold findings into this file and the style bank by hand.

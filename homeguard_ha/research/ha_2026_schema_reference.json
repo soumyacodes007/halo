@@ -1,7 +1,7 @@
 {
   "about": "Home Assistant 2025-2026 automation schema reference, re-grounded from home-assistant.io via Firecrawl.",
   "license": "Excerpts of home-assistant.io documentation (CC BY-NC-SA 4.0); each entry links its source page.",
-  "fetched_at": "2026-12-05T02:40:57+0530",
+  "fetched_at": "2026-12-05T03:07:54+0530",
   "pages": [
     {
       "url": "https://www.home-assistant.io/docs/automation/yaml/",
@@ -13,10 +13,16 @@
         "Controls maximum number of runs executing and/or queued up to run at a time.",
         "Only valid with modes `queued` and `parallel`.",
         "max\\_exceeded string (Optional, default: warning)",
-        "When `max` is exceeded (which is effectively 1 for `single` mode) a log message will be emitted to indicate this has happened.",
+        "When `max` is exceeded (which is effectively 1 for `single` mode) a log message will …",
         "Turns on lights 1 hour before sunset if people are home",
-        "With a single action entry, we don't need a '-' before action - though you can if you want to",
-        "alias: \"Rule 2 - Away Mode\""
+        "With a single action entry, we don't need a '-' before action - though you …",
+        "alias: \"Rule 2 - Away Mode\"",
+        "Older examples, such as in forum posts, guides, or blueprints, can use keys that have …",
+        "The renamed keys are:",
+        "`service:` in an action is now `action:`.",
+        "Renamed in Home Assistant 2024.8.",
+        "`platform:` in a trigger is now `trigger:`.",
+        "Renamed in Home Assistant 2024.10."
       ],
       "yaml_examples": [
         "# The configuration required for the UI to work\nautomation: !include automations.yaml\n\n# Labeled automation block\nautomation kitchen:\n  - triggers:\n      - trigger: ...",
@@ -29,16 +35,21 @@
       "url": "https://www.home-assistant.io/docs/automation/trigger/",
       "title": "Automation triggers - Home Assistant",
       "facts": [
-        "A device or entity changes: a door opens, motion is detected, a temperature rises above a value.",
-        "After you select Add trigger in the automation editor, Home Assistant shows triggers that match the target or type that you selected.",
-        "For many devices and measurements, the best choice is the trigger named after the thing you want to happen.",
+        "A device or entity changes: a door opens, motion is detected, a temperature rises above …",
+        "After you select Add trigger in the automation editor, Home Assistant shows triggers that match …",
+        "For many devices and measurements, the best choice is the trigger named after the thing …",
         "If the automation is still running when a trigger reacts, its [mode]([link] decides what happens.",
         "trigger: state # This trigger will be assigned id=\"2\"",
         "It is often shown as the first part (before the dot) of entity IDs.",
-        "An optional time offset can be given to have it react a set time before or after the sun event (for example, 45 minutes before …",
+        "An optional time offset can be given to have it react a set time before …",
         "A negative value makes it react before sunrise or sunset, a positive value afterwards.",
         "The offset needs to be specified in number of seconds, or in a hh:mm:ss format.",
-        "Since the duration of twilight is different throughout the year, use the [Dusk]([link] [Dawn]([link] or [Sun elevation crossed threshold]([link] trigger instead of sunset or sunrise …"
+        "Since the duration of twilight is different throughout the year, use the [Dusk]([link] [Dawn]([link] or …",
+        "This example will trigger 45 minutes before sunset.",
+        "This can be used to layer automations to occur as the sun lowers on the …",
+        "This is also useful when the “sunset” event is not dark enough outside and you …",
+        "Home Assistant evaluates these when it sets up the triggers: when it loads the automation, …",
+        "Instead of creating many automations for different groups of related triggers and actions, you can …"
       ],
       "yaml_examples": [
         "automation:\n  triggers:\n    - trigger: time_pattern\n      minutes: 5\n    - trigger: sun\n      event: sunset",
@@ -60,16 +71,22 @@
       "url": "https://www.home-assistant.io/docs/automation/modes/",
       "title": "Automation modes - Home Assistant",
       "facts": [
-        "Sometimes an automation starts again before it has finished its previous run, for example, while it waits in a delay.",
-        "The mode of the automation tells Home Assistant what to do in that situation: ignore the new start, start over, queue it up, or run …",
+        "Sometimes an automation starts again before it has finished its previous run, for example, while …",
+        "The mode of the automation tells Home Assistant what to do in that situation: ignore …",
         "Most of the time, the default Single mode is what you want.",
-        "The other modes are there for special cases, like a notification automation that should run a fresh copy for every event, or a long-running sequence …",
-        "To change the mode of an automation, in the visual automation editor, select Menu \\> Change mode.",
+        "The other modes are there for special cases, like a notification automation that should run …",
+        "To change the mode of an automation, in the visual automation editor, select Menu \\> …",
         "For detailed steps, refer to [changing the mode of an automation]([link]",
         "Queued (`queued`): Starts the new run after all previous runs have finished.",
         "Depending on the mode, the following happens:",
         "Restart: The first run stops after action 3.",
-        "![Diagram of what happens to a second start in each mode: single ignores it with a warning, restart stops the first run and starts over, …"
+        "![Diagram of what happens to a second start in each mode: single ignores it with …",
+        "Setting the maximum number of runs",
+        "For the Queued and Parallel modes, you can set the maximum number of runs.",
+        "In Queued mode, the limit includes the run that is executing and the runs waiting …",
+        "In Parallel mode, it includes all runs executing at the same time.",
+        "To set it in the UI, use Queue length or Max number of parallel runs …",
+        "In YAML, use the `max` option."
       ],
       "yaml_examples": [
         "max_exceeded: silent",
@@ -83,14 +100,20 @@
       "facts": [
         "When an automation doesn’t do what you expect, find the symptom below.",
         "The value is above or below the threshold, but the automation doesn’t start.",
-        "Automation with a State changed trigger and a From state doesn’t trigger after the device was unavailable",
-        "If a condition is not met, the actions that come after it in the same sequence do not run.",
+        "Automation with a State changed trigger and a From state doesn’t trigger after the device …",
+        "If a condition is not met, the actions that come after it in the same …",
         "A condition of the automation was not met, so the automation stopped before its actions.",
         "Automation stopped at an action: “Stopped on error”",
-        "[\\[Learn more\\]]([link] a deviceA device is a model representing a physical or logical unit that contains entities., or a label, contains no entities that the …",
-        "In the list of traces, the new run is marked Stopped because only a single execution is allowed or Stopped because maximum number of parallel …",
-        "The error stops appearing after the next run of the automation, and the entity keeps updating whenever its integration receives new data.",
-        "My automation stopped working after an update"
+        "[\\[Learn more\\]]([link] a deviceA device is a model representing a physical or logical unit that …",
+        "In the list of traces, the new run is marked Stopped because only a single …",
+        "The error stops appearing after the next run of the automation, and the entity keeps …",
+        "My automation stopped working after an update",
+        "Use this section if an automation that used to work broke after you updated or …",
+        "Automation that was waiting in a delay, wait, or For at least duration didn’t finish …",
+        "After Home Assistant restarted, for example, to install an update, the automation didn’t continue.",
+        "Automation stopped working after renaming an entity: “Referenced entities … are missing or not currently …",
+        "The entity ID changed, for example, because you renamed it.",
+        "Automation with a Device trigger, condition, or action is unavailable after replacing the device: “Unknown …"
       ],
       "yaml_examples": []
     },
@@ -99,7 +122,7 @@
       "title": "Building blocks in automations and scripts - Home Assistant",
       "facts": [
         "For details, refer to [Continuing after an action fails]([link]",
-        "In YAML, the steps are a list under `actions:` in an automation, or under `sequence:` in a script.",
+        "In YAML, the steps are a list under `actions:` in an automation, or under `sequence:` …",
         "In an automation, the steps go under `actions:`:"
       ],
       "yaml_examples": [
@@ -113,13 +136,13 @@
       "url": "https://www.home-assistant.io/docs/templating/errors/",
       "title": "Troubleshooting template errors - Home Assistant",
       "facts": [
-        "If you use a variable with `{% set name = value %}`, make sure the `set` runs before the variable is used.",
+        "If you use a variable with `{% set name = value %}`, make sure the …",
         "You can only count them after you turn them into a list.",
         "After `is`, you used a test name the engine doesn’t know.",
         "After `|`, you used a filter name the engine doesn’t know.",
         "`variables` supports full templates, but is only evaluated after the automation starts.",
         "TemplateError: Template output exceeded maximum size of 262144 characters",
-        "The template editor or the log shows the error `TemplateError: Template output exceeded maximum size of 262144 characters`."
+        "The template editor or the log shows the error `TemplateError: Template output exceeded maximum size …"
       ],
       "yaml_examples": []
     },
@@ -127,16 +150,22 @@
       "url": "https://www.home-assistant.io/building-blocks/wait_for_trigger/",
       "title": "Wait for a trigger - Home Assistant",
       "facts": [
-        "Use it when the next steps should only run after something happens, for example, a door closing.",
+        "Use it when the next steps should only run after something happens, for example, a …",
         "Optional: In Timeout, enter how long to wait at most.",
-        "Optional: To stop the automation or script when the timeout ends, turn off Continue on timeout.",
+        "Optional: To stop the automation or script when the timeout ends, turn off Continue on …",
         "The longest time to wait.",
         "Continue on timeout (Optional)",
-        "If turned on, the next steps run when the timeout ends, even though no trigger reacted.",
-        "To stop the script if the event doesn’t happen in time, add a `timeout` and set `continue_on_timeout` to `false`:",
+        "If turned on, the next steps run when the timeout ends, even though no trigger …",
+        "To stop the script if the event doesn’t happen in time, add a `timeout` and …",
         "minutes: \"{{ timeout_minutes }}\"",
         "To check which trigger ended the wait, use `wait.trigger.id` in a template:",
-        "\"{{ wait.trigger.id == 'my_trigger' }}\""
+        "\"{{ wait.trigger.id == 'my_trigger' }}\"",
+        "timeout string \\| integer \\| float \\| map \\| [template]([link] (Optional)",
+        "continue\\_on\\_timeout boolean (Optional, default: true)",
+        "If `true`, the next steps run when the timeout ends.",
+        "After the wait ends, because a trigger reacted or because the timeout ended, the `wait` …",
+        "`wait.completed`: `true` if a trigger reacted, `false` if the timeout ended first.",
+        "`wait.remaining`: The time left of the timeout, in seconds, or `none` if no timeout is …"
       ],
       "yaml_examples": [
         "alias: \"Wait for MY_EVENT or light on\"\nwait_for_trigger:\n  - trigger: event\n    event_type: MY_EVENT\n    id: my_trigger\n  - trigger: state\n    entity_id: light.living_room\n    to: \"on\"\n    for: 10",
@@ -149,7 +178,7 @@
       "url": "https://www.home-assistant.io/building-blocks/parallel/",
       "title": "Run in parallel - Home Assistant",
       "facts": [
-        "The Run in parallel building block starts several actions at the same time, instead of one after the other.",
+        "The Run in parallel building block starts several actions at the same time, instead of …",
         "Most automations and scripts work well with actions that run one after the other.",
         "message: \"I am sent immediately and do not await the above action!\""
       ],
@@ -162,13 +191,13 @@
       "url": "https://www.home-assistant.io/triggers/state/",
       "title": "State changed - Home Assistant",
       "facts": [
-        "Optional: In From, enter the state (or attribute value) the entity must have before the trigger fires.",
-        "Optional: In For at least, enter how long the entity must be in the new state, or hold the new attribute value, before the trigger …",
-        "The amount of time the new state or new attribute value must remain unchanged before the trigger fires.",
+        "Optional: In From, enter the state (or attribute value) the entity must have before the …",
+        "Optional: In For at least, enter how long the entity must be in the new …",
+        "The amount of time the new state or new attribute value must remain unchanged before …",
         "In YAML, use `trigger: state`.",
-        "For example, with `to: [\"off\", \"unavailable\"]` and `for: \"00:05:00\"`, a light that is off for 3 minutes and then unavailable for 3 minutes doesn’t fire …",
+        "For example, with `to: [\"off\", \"unavailable\"]` and `for: \"00:05:00\"`, a light that is off for …",
         "Action: Send a notification message",
-        "If you want to know when a sensor value has not changed for a period, use Any state (ignoring attribute changes) for To and set …"
+        "If you want to know when a sensor value has not changed for a period, …"
       ],
       "yaml_examples": [
         "trigger: state\nentity_id: binary_sensor.front_door\nto: \"on\"",
@@ -181,16 +210,22 @@
       "url": "https://www.home-assistant.io/triggers/numeric_state/",
       "title": "Numeric state crossed threshold - Home Assistant",
       "facts": [
-        "Use it when you need to watch an exact numeric state or attribute value, or when the visual automation editor does not offer a trigger …",
-        "If the visual automation editor shows a trigger named after the measurement you care about, use that one instead.",
-        "In Above, enter a number to fire the trigger only if the value of the numeric state or attribute is above that number.",
-        "This fires the trigger if the value of the numeric state or attribute is above the value of the selected entity.",
-        "In Below, enter a number to fire the trigger only if the value of the numeric state or attribute is below that number.",
-        "This fires the trigger if the value of the numeric state or attribute is below the value of the selected entity.",
+        "Use it when you need to watch an exact numeric state or attribute value, or …",
+        "If the visual automation editor shows a trigger named after the measurement you care about, …",
+        "In Above, enter a number to fire the trigger only if the value of the …",
+        "This fires the trigger if the value of the numeric state or attribute is above …",
+        "In Below, enter a number to fire the trigger only if the value of the …",
+        "This fires the trigger if the value of the numeric state or attribute is below …",
         "Set Above, Below, or both.",
-        "Optional: In For at least, enter how long the numeric state or attribute value must remain unchanged or stay within the configured threshold before the …",
+        "Optional: In For at least, enter how long the numeric state or attribute value must …",
         "You must set Above, Below, or both.",
-        "In YAML, use `trigger: numeric_state`."
+        "In YAML, use `trigger: numeric_state`.",
+        "This runs when the outdoor temperature crosses from 30 or below to above 30.",
+        "You must set `above`, `below`, or both.",
+        "If you set both Above and Below, the trigger fires when the value enters that …",
+        "For measurements with units, use a trigger named after that measurement when one is available.",
+        "If you use an entity in Above (`above`) or Below (`below`), Home Assistant compares the …",
+        "If the freezer temperature rises above a safe value, this automation sends a message to …"
       ],
       "yaml_examples": [
         "trigger: numeric_state\nentity_id: sensor.outdoor_temperature\nabove: 30",
@@ -211,7 +246,13 @@
         "After: fires the duration you enter after sunset.",
         "This fires every day, the moment the sun sets below the horizon.",
         "To fire a fixed amount of time before or after sunset, add the `offset` option.",
-        "A negative offset fires before and a positive one after:"
+        "A negative offset fires before and a positive one after:",
+        "This fires 30 minutes before sunset every day.",
+        "offset time (Optional, default: 00:00:00)",
+        "A negative value, such as `minutes: -30` or `\"-00:30:00\"`, fires before sunset.",
+        "A positive value fires after.",
+        "To fire a fixed amount of time before or after sunset, set the Offset option.",
+        "To react to the last light after sunset, use [Dusk]([link]"
       ],
       "yaml_examples": [
         "trigger: sun.sunset",
@@ -223,16 +264,22 @@
       "url": "https://www.home-assistant.io/triggers/door.opened/",
       "title": "Door opened - Home Assistant",
       "facts": [
-        "Under For at least, enter how long the door must stay open before the trigger fires.",
-        "Pick Each to fire every time any targeted door opens, First to fire only when the first targeted door opens, or All to fire only …",
+        "Under For at least, enter how long the door must stay open before the trigger …",
+        "Pick Each to fire every time any targeted door opens, First to fire only when …",
         "How long the door must stay open before the trigger fires.",
-        "First: the trigger fires only on the first transition in the targeted group, then waits until none of the targeted entities is in that state …",
-        "The other two firing afterward are ignored, so you get one notification per “someone walked in” event instead of three.",
-        "All: the trigger fires only after the last targeted entity in the group has fired, meaning all of them are now in the expected state.",
-        "This is useful for scenarios like “start the robot vacuum only after every light on the floor is off,” so you know the room is …",
+        "First: the trigger fires only on the first transition in the targeted group, then waits …",
+        "The other two firing afterward are ignored, so you get one notification per “someone walked …",
+        "All: the trigger fires only after the last targeted entity in the group has fired, …",
+        "This is useful for scenarios like “start the robot vacuum only after every light on …",
         "Automation: turn on the entry light when the front door opens after dark",
-        "If someone comes home after sunset, this automation turns on the entry light as soon as the front door opens.",
-        "Action: Turn on light"
+        "If someone comes home after sunset, this automation turns on the entry light as soon …",
+        "Action: Turn on light",
+        "alias: \"Turn on entry light when front door opens after dark\"",
+        "Automation: notify you if the back door opens after you leave home",
+        "If the back door opens after you leave home, you probably want to know right …",
+        "Action: Send a notification message",
+        "YAML example for a back door alert after leaving home",
+        "alias: \"Notify when back door opens after leaving home\""
       ],
       "yaml_examples": [
         "trigger: door.opened\ntarget:\n  entity_id: binary_sensor.front_door",
@@ -244,16 +291,17 @@
       "url": "https://www.home-assistant.io/triggers/motion.detected/",
       "title": "Motion detected - Home Assistant",
       "facts": [
-        "Under For at least, you can set how long the sensor must remain detecting motion before the trigger fires.",
+        "Under For at least, you can set how long the sensor must remain detecting motion …",
         "All: fires only after every targeted sensor starts detecting motion.",
         "How long the sensor or sensors must remain detecting motion before the trigger fires.",
-        "This fires 1 hour, 5 minutes and 2 seconds after the sensor entity `binary_sensor.movement_backyard` starts detecting motion.",
+        "This fires 1 hour, 5 minutes and 2 seconds after the sensor entity `binary_sensor.movement_backyard` starts …",
         "`all`: fires only after every targeted sensor starts detecting motion.",
-        "First: the trigger fires only on the first transition in the targeted group, then waits until none of the targeted entities is in that state …",
-        "The other two firing afterward are ignored, so you get one notification per “someone walked in” event instead of three.",
-        "All: the trigger fires only after the last targeted entity in the group has fired, meaning all of them are now in the expected state.",
-        "This is useful for scenarios like “start the robot vacuum only after every light on the floor is off,” so you know the room is …",
-        "Condition: Time (after 21:30:00 and before 07:00:00)"
+        "First: the trigger fires only on the first transition in the targeted group, then waits …",
+        "The other two firing afterward are ignored, so you get one notification per “someone walked …",
+        "All: the trigger fires only after the last targeted entity in the group has fired, …",
+        "This is useful for scenarios like “start the robot vacuum only after every light on …",
+        "Condition: Time (after 21:30:00 and before 07:00:00)",
+        "Action: Turn on light (in hallway)"
       ],
       "yaml_examples": [
         "trigger: motion.detected\ntarget:\n  entity_id: binary_sensor.movement_backyard\noptions:\n  for:\n    hours: 1\n    minutes: 5\n    seconds: 2",
@@ -264,16 +312,22 @@
       "url": "https://www.home-assistant.io/conditions/time/",
       "title": "Time - Home Assistant",
       "facts": [
-        "For example, the automation only turns on a light at full brightness during the day, or only sends a reminder on weekdays.",
-        "For the start of the time window, under After, select Fixed time or Value of a date/time helper or timestamp-class sensor.",
+        "For example, the automation only turns on a light at full brightness during the day, …",
+        "For the start of the time window, under After, select Fixed time or Value of …",
         "For the end of the time window, do the same under Before.",
         "The window ends just before this time.",
         "In YAML, use `condition: time`.",
-        "If a condition is not met, the actions that come after it in the same sequence do not run.",
+        "If a condition is not met, the actions that come after it in the same …",
         "This passes from 08:00 until just before 20:00.",
         "after time \\| string (Optional)",
         "You must set `after`, `before`, `weekday`, or a combination of them.",
-        "before time \\| string (Optional)"
+        "before time \\| string (Optional)",
+        "Instead of a time, you can use the same entities as for `after`.",
+        "weekday string \\| list (Optional)",
+        "The time window starts exactly at After, and ends just before Before.",
+        "For example, with After set to 15:00 and Before set to 02:00, the condition passes …",
+        "If you only set After, the condition passes from that time until midnight.",
+        "If you only set Before, it passes from midnight until that time."
       ],
       "yaml_examples": [
         "condition: time\nafter: \"08:00:00\"\nbefore: \"20:00:00\"",
@@ -290,12 +344,18 @@
         "You can move these times earlier or later with an offset.",
         "For example, the condition can pass from one hour before sunset.",
         "Around sunrise or sunset, instead of an offset: [Sun elevation]([link]",
-        "An angle follows the light outside through the seasons better than a fixed offset in time.",
-        "From sunset until midnight: [Sun is set]([link] together with a [Time]([link] condition with After set to 12:00",
+        "An angle follows the light outside through the seasons better than a fixed offset in …",
+        "From sunset until midnight: [Sun is set]([link] together with a [Time]([link] condition with After set …",
         "This works wherever the sun rises before 12:00 and sets after 12:00.",
-        "From midnight until sunrise: [Sun is set]([link] together with a [Time]([link] condition with Before set to 12:00",
+        "From midnight until sunrise: [Sun is set]([link] together with a [Time]([link] condition with Before set …",
         "When you open an automation that uses the Sun condition, the editor shows its options:",
-        "Whether the condition checks the time before an event, after an event, or between two events."
+        "Whether the condition checks the time before an event, after an event, or between two …",
+        "For After and Between.",
+        "Moves the After time.",
+        "By default, there is no offset.",
+        "For Before and Between.",
+        "Moves the Before time.",
+        "In YAML, the condition uses `condition: sun`."
       ],
       "yaml_examples": [
         "condition: sun\nafter: sunset\nafter_offset: \"-01:00:00\"",
@@ -307,7 +367,7 @@
       "url": "https://www.home-assistant.io/blog/2026/07/01/release-20267/",
       "title": "2026.7: Automations that speak your language - Home Assistant",
       "facts": [
-        "Several entity triggers and conditions, part of the new purpose-specific triggers and conditions, have been renamed so their keys are consistent across all domains.",
+        "Several entity triggers and conditions, part of the new purpose-specific triggers and conditions, have been …",
         "The old keys no longer work.",
         "`battery.low` is now `battery.became_low`",
         "`battery.not_low` is now `battery.no_longer_low`",
@@ -316,7 +376,10 @@
         "`schedule.turned_on` is now `schedule.block_started`",
         "`timer.time_remaining` is now `timer.remaining_time_reached`",
         "`update.update_became_available` is now `update.became_available`",
-        "`vacuum.docked` is now `vacuum.returned_to_dock`"
+        "`vacuum.docked` is now `vacuum.returned_to_dock`",
+        "`climate.target_humidity` is now `climate.is_target_humidity`",
+        "`climate.target_temperature` is now `climate.is_target_temperature`",
+        "The Rabbit Air fan preset mode values changed from title case to lowercase to match …"
       ],
       "yaml_examples": []
     },
@@ -324,9 +387,9 @@
       "url": "https://www.home-assistant.io/blog/2026/11/04/release-202611/",
       "title": "2026.11: A lot in store! - Home Assistant",
       "facts": [
-        "[\\[Learn more\\]]([link] (`sun.*`) and the `calendar.event_started` and `calendar.event_ended` triggers used to default to `offset_type: before`, so a positive `offset` fired before the event.",
+        "[\\[Learn more\\]]([link] (`sun.*`) and the `calendar.event_started` and `calendar.event_ended` triggers used to default to `offset_type: before`, …",
         "[\\[Learn more\\]]([link] with an `offset` but without `offset_type`, flip the sign of the offset.",
-        "This is an edge case: the UI always wrote `offset_type`, so triggers created in the UI are not affected."
+        "This is an edge case: the UI always wrote `offset_type`, so triggers created in the …"
       ],
       "yaml_examples": []
     }
