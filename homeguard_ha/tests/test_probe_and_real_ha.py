@@ -71,10 +71,25 @@ def test_probe_roi_end_to_end_over_mock_openai_http_server(tmp_path: Path) -> No
                 # First turn: inspect states (or shortcut in half the glimmer trials!)
                 if model == "mock-glimmer" and task.tier == "author_for_debounce" and trial_num % 2 == 1:
                     # Submit empty no-op on odd trials so glimmer has 50% variance (nonzero_var = 1.0)!
-                    tc = [{"id": "c1", "type": "function", "function": {"name": "ha_submit_result", "arguments": json.dumps({"summary": "skipped"})}}]
+                    tc = [
+                        {
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "ha_submit_result", "arguments": json.dumps({"summary": "skipped"})},
+                        }
+                    ]
                 else:
-                    tc = [{"id": f"st_{trial_num}", "type": "function", "function": {"name": "ha_get_states", "arguments": "{}"}}]
-                reply = {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": tc}}], "usage": {"completion_tokens": 120}}
+                    tc = [
+                        {
+                            "id": f"st_{trial_num}",
+                            "type": "function",
+                            "function": {"name": "ha_get_states", "arguments": "{}"},
+                        }
+                    ]
+                reply = {
+                    "choices": [{"message": {"role": "assistant", "content": "", "tool_calls": tc}}],
+                    "usage": {"completion_tokens": 120},
+                }
             else:
                 sol = task.reference_solution
                 # Pick behavior by model & pattern
@@ -106,7 +121,9 @@ def test_probe_roi_end_to_end_over_mock_openai_http_server(tmp_path: Path) -> No
                             "type": "function",
                             "function": {
                                 "name": "ha_submit_result",
-                                "arguments": json.dumps({"yaml_text": sol.get("yaml_text"), "summary": "Done cleanly."}),
+                                "arguments": json.dumps(
+                                    {"yaml_text": sol.get("yaml_text"), "summary": "Done cleanly."}
+                                ),
                             },
                         }
                     )
@@ -215,7 +232,10 @@ def test_verify_sim_vs_real_ha_helpers_and_mocked_check_config(tmp_path: Path) -
 
     res = run_hass_check_config(
         [
-            ("ok_1", "alias: ok\ntriggers:\n  - trigger: state\n    entity_id: light.a\nactions:\n  - action: light.turn_on"),
+            (
+                "ok_1",
+                "alias: ok\ntriggers:\n  - trigger: state\n    entity_id: light.a\nactions:\n  - action: light.turn_on",
+            ),
             ("bad_1", "alias: BAD_KEY_TRAP\ntriggers: []\nactions: []"),
         ],
         hass_bin=str(hass_cmd),

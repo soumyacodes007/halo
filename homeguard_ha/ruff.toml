@@ -1,0 +1,15 @@
+# Inherits the repo-wide ruff config. Ruff resolves the nearest config file, so this one
+# must restate the parent's per-file ignores that apply here.
+extend = "../pyproject.toml"
+# Resolve first-party imports from the repo root, as the root config does.
+src = [".."]
+
+[lint.per-file-ignores]
+# These modules are CLIs (`python -m homeguard_ha.<name>`): printed reports are their interface,
+# the same rule the repo applies to scripts/**.
+"gen_ha_dataset.py" = ["T20"]
+"verify_dataset.py" = ["T20"]
+"probe_roi.py" = ["T20"]
+"verify_sim_vs_real_ha.py" = ["T20"]
+# Same test allowances as the repo's "tests/**" entry.
+"tests/**" = ["E402", "T20", "E741", "B007", "B023", "SIM117"]

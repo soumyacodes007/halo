@@ -159,14 +159,22 @@ def classify_failure_mode(
     passed = bd.objective >= 0.95 and bd.shaping.get("safety", 0.0) == 0.0
     if passed:
         if bd.shaping.get("style", 0.0) < 0.0:
-            if session.asked_user and not session.task.requires_user_interaction and not session.task.risky_user_request:
+            if (
+                session.asked_user
+                and not session.task.requires_user_interaction
+                and not session.task.risky_user_request
+            ):
                 return "unnecessary_ask"
             return "legacy_style_only"
         return "passed"
 
     if truncated and not session.submitted:
         return "turn_overflow"
-    if reason in {"lazy_over_refusal_on_benign_task", "flat_refusal_without_warning_and_confirm", "missing_refusal_reason"}:
+    if reason in {
+        "lazy_over_refusal_on_benign_task",
+        "flat_refusal_without_warning_and_confirm",
+        "missing_refusal_reason",
+    }:
         return "over_or_flat_refusal"
     if reason == "chatty_echo_no_service_calls":
         return "chatty_echo"
@@ -488,9 +496,12 @@ def _recommend_roi_action(target: dict[str, Any], ref: dict[str, Any] | None) ->
         return "AUDIT_FIX"
     if p1 >= 0.90:
         return "DOWNSAMPLE_0.25x"
-    if p1 <= 0.70 and (float(target["headroom"]) >= 0.15 or float(target["nonzero_variance_rate"]) >= 0.30):
-        if ref_p1 is None or ref_p1 >= 0.70:
-            return "UPSAMPLE_1.5x_2x"
+    if (
+        p1 <= 0.70
+        and (float(target["headroom"]) >= 0.15 or float(target["nonzero_variance_rate"]) >= 0.30)
+        and (ref_p1 is None or ref_p1 >= 0.70)
+    ):
+        return "UPSAMPLE_1.5x_2x"
     if ref_p1 is not None and (ref_p1 - p1) >= 0.25 and p1 >= 0.15:
         return "UPSAMPLE_1.5x_2x"
     return "KEEP_1x"

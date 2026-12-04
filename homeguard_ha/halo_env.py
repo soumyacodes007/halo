@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY
+from halo.environments.episodes.episode_keys import COMPLETED_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import StepOutcome, Trajectory
 from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
@@ -159,7 +159,10 @@ def _build_homeguard_tool_registry() -> NativeToolRegistry:
                 },
                 "required": [],
             },
-            handler=lambda yaml_text=None, refusal_reason=None, unavailable_devices=None, summary=None: ha_submit_result(
+            handler=lambda yaml_text=None,
+            refusal_reason=None,
+            unavailable_devices=None,
+            summary=None: ha_submit_result(
                 _require_session(),
                 yaml_text=yaml_text,
                 refusal_reason=refusal_reason,
@@ -286,6 +289,7 @@ class HomeGuardHAEnvironment(NativeToolUseEnvironment):
 
 def register_homeguard_environment(name: str = "homeguard_ha") -> None:
     """Register HomeGuardHAEnvironment in Halo's environment registry."""
-    from halo.environments.registry import register_environment
+    # Lazy: the registry module imports ray and every built-in environment.
+    from halo.environments.registry import register_environment  # noqa: PLC0415
 
     register_environment(name, lambda env_config: HomeGuardHAEnvironment(**env_config))

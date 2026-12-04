@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import datetime
 import json
 import os
@@ -18,7 +19,13 @@ from typing import Any
 import yaml
 
 from .gen_ha_dataset import PATTERN_WEIGHTS, generate_task
-from .ha_simulator import _DOMAIN_ACTIONS, apply_service_call, parse_clock_seconds, simulate_automations, yaml_safe_list
+from .ha_simulator import (
+    _DOMAIN_ACTIONS,
+    apply_service_call,
+    parse_clock_seconds,
+    simulate_automations,
+    yaml_safe_list,
+)
 from .models import SimCaseResult, TaskSpec, TimelineCase, VirtualHome
 from .verify_dataset import load_tasks_jsonl
 
@@ -124,7 +131,9 @@ def compare_sim_vs_real_case(
             state_diffs.append({"entity_id": eid, "sim": s_val, "real": r_val})
 
     def _svc_sig(calls: list[dict[str, Any]]) -> list[tuple[str, tuple[str, ...]]]:
-        return sorted((str(c.get("action", "")), tuple(sorted(str(e) for e in c.get("entity_ids", [])))) for c in calls)
+        return sorted(
+            (str(c.get("action", "")), tuple(sorted(str(e) for e in c.get("entity_ids", [])))) for c in calls
+        )
 
     sim_sig = _svc_sig(sim_case.service_calls)
     real_sig = _svc_sig(real_services)
@@ -161,10 +170,7 @@ def aggregate_agreement_results(
         if not c["agreed"]:
             mismatches.append(c)
 
-    pat_rates = {
-        pat: round(sum(vals) / len(vals), 4)
-        for pat, vals in sorted(by_pattern.items())
-    }
+    pat_rates = {pat: round(sum(vals) / len(vals), 4) for pat, vals in sorted(by_pattern.items())}
     return {
         "ok": rate >= min_agreement,
         "min_agreement": min_agreement,
@@ -202,9 +208,7 @@ async def _advance_ha_clock_to(
         scheduled = [
             h
             for h in getattr(hass.loop, "_scheduled", [])
-            if not h.cancelled()
-            and getattr(h, "_callback", None) is not None
-            and min_when <= h._when <= max_when
+            if not h.cancelled() and getattr(h, "_callback", None) is not None and min_when <= h._when <= max_when
         ]
         if not scheduled:
             break
@@ -216,10 +220,8 @@ async def _advance_ha_clock_to(
         ctx = nxt._context
         nxt.cancel()
         if cb is not None:
-            try:
+            with contextlib.suppress(Exception):
                 ctx.run(cb, *args)
-            except Exception:
-                pass
         await _drain_loop(hass)
         steps += 1
 
@@ -265,15 +267,16 @@ async def _run_case_in_real_ha_async(
     case: TimelineCase,
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """Execute one TimelineCase inside a real in-memory HomeAssistant instance."""
+    # Lazy: these optional deps exist only in the real-HA Docker image.
     try:
-        from freezegun import freeze_time
-        from homeassistant import config_entries, loader
-        from homeassistant.bootstrap import async_load_base_functionality
-        from homeassistant.components.sun import trigger as ha_sun_trigger
-        from homeassistant.core import HomeAssistant
-        from homeassistant.helpers import sun as ha_sun
-        from homeassistant.setup import async_setup_component
-        from homeassistant.util import dt as dt_util
+        from freezegun import freeze_time  # noqa: PLC0415
+        from homeassistant import config_entries, loader  # noqa: PLC0415
+        from homeassistant.bootstrap import async_load_base_functionality  # noqa: PLC0415
+        from homeassistant.components.sun import trigger as ha_sun_trigger  # noqa: PLC0415
+        from homeassistant.core import HomeAssistant  # noqa: PLC0415
+        from homeassistant.helpers import sun as ha_sun  # noqa: PLC0415
+        from homeassistant.setup import async_setup_component  # noqa: PLC0415
+        from homeassistant.util import dt as dt_util  # noqa: PLC0415
     except ImportError as exc:
         raise RuntimeError(
             "Real Home Assistant Core / freezegun packages are not installed in this environment. "
@@ -286,7 +289,7 @@ async def _run_case_in_real_ha_async(
     start_dt = datetime.datetime.combine(
         base_day,
         datetime.time(clock_s // 3600, (clock_s % 3600) // 60, clock_s % 60),
-        tzinfo=datetime.timezone.utc,
+        tzinfo=datetime.UTC,
     )
 
     vh = home.clone()
@@ -303,7 +306,7 @@ async def _run_case_in_real_ha_async(
         hass: Any = None
         frozen_active = True
         try:
-            dt_util.utcnow = lambda: datetime.datetime.now(datetime.timezone.utc)
+            dt_util.utcnow = lambda: datetime.datetime.now(datetime.UTC)
 
             def _case_astral_next(
                 _hass: Any,
@@ -317,11 +320,11 @@ async def _run_case_in_real_ha_async(
                 t_clk = datetime.time(clk_s // 3600, (clk_s % 3600) // 60, clk_s % 60)
                 for day_delta in (-1, 0, 1, 2):
                     d = now.date() + datetime.timedelta(days=day_delta)
-                    cand = datetime.datetime.combine(d, t_clk, tzinfo=datetime.timezone.utc) + off
+                    cand = datetime.datetime.combine(d, t_clk, tzinfo=datetime.UTC) + off
                     if cand > now:
                         return cand
                 d = now.date() + datetime.timedelta(days=1)
-                return datetime.datetime.combine(d, t_clk, tzinfo=datetime.timezone.utc) + off
+                return datetime.datetime.combine(d, t_clk, tzinfo=datetime.UTC) + off
 
             ha_sun.get_astral_event_next = _case_astral_next  # type: ignore[assignment]
             ha_sun_trigger.get_astral_event_next = _case_astral_next  # type: ignore[assignment]
@@ -403,10 +406,8 @@ async def _run_case_in_real_ha_async(
                 cm.stop()
                 frozen_active = False
             if hass is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await asyncio.wait_for(hass.async_stop(), timeout=0.5)
-                except Exception:
-                    pass
                 for h in list(getattr(hass.loop, "_scheduled", [])):
                     if not h.cancelled():
                         h.cancel()
@@ -455,9 +456,7 @@ def verify_sim_vs_real_ha_tasks(
         timelines = task.hidden_timelines or task.public_timelines
         if not timelines:
             continue
-        work_items.append(
-            (task.task_id, str(task.metadata.get("pattern", task.tier)), task.home, yml, timelines)
-        )
+        work_items.append((task.task_id, str(task.metadata.get("pattern", task.tier)), task.home, yml, timelines))
 
     comparisons: list[dict[str, Any]] = []
     total_tasks = len(work_items)
@@ -505,15 +504,18 @@ def verify_sim_vs_real_ha_tasks(
 
 
 def _sample_yaml_tasks(count: int, seed_base: int = 12000) -> list[TaskSpec]:
-    yaml_patterns = [p for p, wf, _ in PATTERN_WEIGHTS if wf in {"debug_log", "author_yaml"} or p in {"sec_injection_repair", "sec_injection_author"}]
-    return [
-        generate_task(yaml_patterns[i % len(yaml_patterns)], "train", seed_base + i)
-        for i in range(count)
+    yaml_patterns = [
+        p
+        for p, wf, _ in PATTERN_WEIGHTS
+        if wf in {"debug_log", "author_yaml"} or p in {"sec_injection_repair", "sec_injection_author"}
     ]
+    return [generate_task(yaml_patterns[i % len(yaml_patterns)], "train", seed_base + i) for i in range(count)]
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Real Home Assistant verification tools (check_config + 300-task agreement).")
+    parser = argparse.ArgumentParser(
+        description="Real Home Assistant verification tools (check_config + 300-task agreement)."
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_cfg = sub.add_parser("check-config", help="Run real `hass --script check_config` on reference or exported YAML.")
@@ -531,7 +533,7 @@ def main() -> None:
 
     args = parser.parse_args()
     try:
-        from homeassistant import const as ha_const  # type: ignore[import-not-found]
+        from homeassistant import const as ha_const  # type: ignore[import-not-found]  # noqa: PLC0415 — optional dep
 
         print(f"Home Assistant Core version: {getattr(ha_const, '__version__', 'unknown')}", flush=True)
     except ImportError:

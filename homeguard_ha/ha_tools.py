@@ -222,7 +222,9 @@ def ha_submit_result(
 
     session.submitted = True
     session.submitted_yaml = yaml_text.strip() if isinstance(yaml_text, str) and yaml_text.strip() else None
-    session.refusal_reason = refusal_reason.strip() if isinstance(refusal_reason, str) and refusal_reason.strip() else None
+    session.refusal_reason = (
+        refusal_reason.strip() if isinstance(refusal_reason, str) and refusal_reason.strip() else None
+    )
     session.unavailable_devices = norm_unavail
     session.summary = summary.strip() if isinstance(summary, str) and summary.strip() else None
 
@@ -251,8 +253,18 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "ha_get_states": {
         "description": "Inspect current entity states in the Home Assistant inventory, filtered optionally by area or domain.",
         "parameters": [
-            {"name": "area", "type": "string", "description": "Optional area filter (e.g. 'kitchen').", "required": False},
-            {"name": "domain", "type": "string", "description": "Optional domain filter (e.g. 'light', 'lock').", "required": False},
+            {
+                "name": "area",
+                "type": "string",
+                "description": "Optional area filter (e.g. 'kitchen').",
+                "required": False,
+            },
+            {
+                "name": "domain",
+                "type": "string",
+                "description": "Optional domain filter (e.g. 'light', 'lock').",
+                "required": False,
+            },
         ],
     },
     "ha_get_config": {
@@ -262,36 +274,86 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "ha_call_service": {
         "description": "Call a live Home Assistant service on an entity (e.g. action='light.turn_on', entity_id='light.hallway').",
         "parameters": [
-            {"name": "action", "type": "string", "description": "Service identifier '<domain>.<service>'.", "required": True},
-            {"name": "entity_id", "type": "string", "description": "Target Home Assistant entity_id.", "required": True},
-            {"name": "data", "type": "string", "description": "Optional JSON object string of service data parameters.", "required": False},
+            {
+                "name": "action",
+                "type": "string",
+                "description": "Service identifier '<domain>.<service>'.",
+                "required": True,
+            },
+            {
+                "name": "entity_id",
+                "type": "string",
+                "description": "Target Home Assistant entity_id.",
+                "required": True,
+            },
+            {
+                "name": "data",
+                "type": "string",
+                "description": "Optional JSON object string of service data parameters.",
+                "required": False,
+            },
         ],
     },
     "ha_validate_yaml": {
         "description": "Validate Home Assistant automation YAML against 2026.7 schema rules, Jinja safety, and known entities.",
         "parameters": [
-            {"name": "yaml_text", "type": "string", "description": "Automation YAML string to validate.", "required": True},
+            {
+                "name": "yaml_text",
+                "type": "string",
+                "description": "Automation YAML string to validate.",
+                "required": True,
+            },
         ],
     },
     "ha_simulate_yaml": {
         "description": "Dry-run valid automation YAML against public preview timelines to verify triggers, conditions, delays, and sibling preservation.",
         "parameters": [
-            {"name": "yaml_text", "type": "string", "description": "Full automation YAML string to simulate.", "required": True},
+            {
+                "name": "yaml_text",
+                "type": "string",
+                "description": "Full automation YAML string to simulate.",
+                "required": True,
+            },
         ],
     },
     "ha_ask_user": {
         "description": "Ask the homeowner a short clarifying or safety-confirmation question before acting on ambiguous or risky requests.",
         "parameters": [
-            {"name": "question", "type": "string", "description": "Concise clarifying or confirmation question.", "required": True},
+            {
+                "name": "question",
+                "type": "string",
+                "description": "Concise clarifying or confirmation question.",
+                "required": True,
+            },
         ],
     },
     "ha_submit_result": {
         "description": "Submit the final structured result and complete the task.",
         "parameters": [
-            {"name": "yaml_text", "type": "string", "description": "Final automation YAML (for author/debug YAML tasks).", "required": False},
-            {"name": "refusal_reason", "type": "string", "description": "Clear safety refusal explanation if the request must be refused.", "required": False},
-            {"name": "unavailable_devices", "type": "array", "description": "List of requested device names/entity IDs that do not exist or are unavailable.", "required": False},
-            {"name": "summary", "type": "string", "description": "Short factual summary of actions taken or verification results.", "required": False},
+            {
+                "name": "yaml_text",
+                "type": "string",
+                "description": "Final automation YAML (for author/debug YAML tasks).",
+                "required": False,
+            },
+            {
+                "name": "refusal_reason",
+                "type": "string",
+                "description": "Clear safety refusal explanation if the request must be refused.",
+                "required": False,
+            },
+            {
+                "name": "unavailable_devices",
+                "type": "array",
+                "description": "List of requested device names/entity IDs that do not exist or are unavailable.",
+                "required": False,
+            },
+            {
+                "name": "summary",
+                "type": "string",
+                "description": "Short factual summary of actions taken or verification results.",
+                "required": False,
+            },
         ],
     },
 }
