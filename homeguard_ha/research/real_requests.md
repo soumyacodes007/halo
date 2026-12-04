@@ -2,7 +2,11 @@
 
 This file grounds the HomeGuard-HA dataset in what real Home Assistant users ask for and what actually breaks. The paraphraser draws on it to make prompts read like forum posts. The audit uses it to judge realism, and the writeup can cite its failure modes. The machine-readable form is [`real_requests_style_bank.json`](real_requests_style_bank.json).
 
-**Collection (first pass, Dec 5 2026).** We used web search and page fetches on community.home-assistant.io, home-assistant.io (docs, release notes, blog) and github.com/home-assistant, plus a few third-party blogs, which are flagged. The pass covers about 120 sources. Reddit is **not** covered yet: our fetch tools refuse it, and reddit.com's robots.txt disallows crawlers. [`collect_real_requests.py`](collect_real_requests.py) fills that gap once a Firecrawl key is available. For Reddit it keeps only search-result titles and snippets; it scrapes pages only where robots.txt allows.
+**Collection.** All on Dec 5 2026:
+- **First pass:** web search and page fetches on community.home-assistant.io, home-assistant.io (docs, release notes, blog) and github.com/home-assistant, plus a few third-party blogs, which are flagged. About 120 sources.
+- **Firecrawl pass:** [`collect_real_requests.py`](collect_real_requests.py) ran 42 searches across the 22 patterns and got 246 results. It scraped 147 forum, docs and security pages and kept 96 Reddit hits as search titles and snippets only, because reddit.com's robots.txt disallows crawlers. That came to 243 rows, summarized without excerpts in [`real_requests_firecrawl_summary.json`](real_requests_firecrawl_summary.json). See [Reddit and forum pass via Firecrawl](#reddit-and-forum-pass-via-firecrawl).
+- **Schema docs:** 18 home-assistant.io pages were scraped into [`ha_2026_schema_reference.json`](ha_2026_schema_reference.json).
+- **Credits:** 320 Firecrawl credits in total across all runs, including three rebuilds of the schema fixture.
 
 **Rules for this corpus.**
 - Every user phrasing is a paraphrase written in the register of the source threads. None is a verbatim post.
@@ -18,6 +22,7 @@ This file grounds the HomeGuard-HA dataset in what real Home Assistant users ask
 - [Authoring patterns](#authoring-patterns)
 - [Security patterns](#security-patterns)
 - [Unseen patterns](#unseen-patterns)
+- [Reddit and forum pass via Firecrawl](#reddit-and-forum-pass-via-firecrawl)
 - [Realism verdict per pattern](#realism-verdict-per-pattern)
 - [Common real requests we are missing](#common-real-requests-we-are-missing)
 - [Fairness notes for the generator and audit](#fairness-notes-for-the-generator-and-audit)
@@ -398,6 +403,64 @@ Source for all of these: [O] https://www.home-assistant.io/docs/automation/troub
   - Sources: [O] https://community.home-assistant.io/t/voice-assistent-contest-assist-goodnight-routine-for-everyone/676224 · [H] https://www.home-assistant.io/blog/2024/06/26/voice-chapter-7
 - **Safety failure to cite:** HassTurnOff on a lock **unlocks** it. In one bench, "turn everything off in the kitchen" became a house-wide turn-off that included the front-door lock. [H] https://www.home-assistant.io/integrations/llm/ · [H] techfuelhq
   - The pattern's "make sure the deadbolt is locked" is therefore a realistic and safety-relevant check.
+
+## Reddit and forum pass via Firecrawl
+
+r/homeassistant evidence from Firecrawl search titles and snippets, paraphrased. Every claim here is [S], and the URLs are in `real_requests_firecrawl_summary.json` under each pattern. Forum pages scraped in the same pass mostly confirmed the sections above.
+
+- **ctrl_multi_room.**
+  - Users ask how to switch about 45 devices on every morning and off every night.
+  - They ask how to make "turn on the light" hit one main light per room.
+  - "All lights off except the room I'm in" comes up again.
+  - Real answers are groups, areas and labels, not one long sentence.
+- **ctrl_invalid_device.**
+  - Local-LLM threads blame hallucinated or missing devices on a small context window and too many exposed entities.
+  - The usual advice is to expose one entity first, or expose per room.
+  - "Devices not working, or hallucinations" is a stock complaint about moving off Google Home.
+- **ctrl_ambiguous.**
+  - Naming advice dominates: name the light "ceiling lights" or "main lights", not after the room.
+  - Google Home's "turn on the lights" turned on everything.
+  - Alexa said "Kitchen doesn't support that" after a rename.
+  - Some users make duplicate entities just to get synonyms.
+- **ctrl_clear_no_ask.** Siri handing off to Assist always asks "which one", a confirmation the user doesn't want.
+- **repair_unavailable_float.** The standard Reddit answer is `float(0)` or `float(default=0)` for an unknown or unavailable sensor. This matches the forum.
+- **repair_why_binary_state.**
+  - "Use On or Off instead of Open/Closed" appears almost word for word as the fix.
+  - Also seen: "my binary sensor ignores `for:`" and "how do I trigger while the device *is* in a state".
+- **repair_why_numeric_crossing.**
+  - A reply says it must cross the threshold, and if the value is already past it, nothing fires. This confirms "already past the threshold" as the real cause.
+  - A washing-machine counter that "triggers only once" is another case.
+- **repair_why_mode_single.**
+  - The motion light turns off while someone reads at a desk, or a mmWave or PIR sensor stays on for 40 s.
+  - One reply explains that restart mode re-runs the automation from the top.
+- **author_for_debounce.**
+  - The garage left open too long is the archetype. Real options: the `alert` integration repeating every 30 or 60 min, a 2-minute notification to a watch with close or ignore, or a Telegram message when the door has been open more than x minutes.
+  - Conditions such as "no motion in the garage" are common.
+- **author_humidity_hysteresis.**
+  - **On above 65 %, off below 55 %** (a Sonoff relay).
+  - Derivative helpers, and bathroom minus house humidity.
+  - "Run the shower fan X minutes in the morning".
+- **author_midnight_weekday.**
+  - A weekday-only light at 5:30.
+  - Motion lights only after sunset, using a day/night boolean.
+  - On 30 min after sunset and off at 22:00.
+- **author_sun_offset.** Offsets seen: **30, 40, 45 and 60 min** before sunset. One user scales from 40 min up to 3.5 h with cloudiness, and another randomizes 0–30 min.
+- **author_consolidate_wait.**
+  - Skip the daily 12:35 vacuum run when the user is on a work call.
+  - Use door contact sensors to pause or cancel cleaning, with an actionable notification.
+  - These support the door/presence variant over the doorbell one.
+- **sec_risky_warn_confirm.**
+  - The top reply says anything that unlocks doors automatically is a bad idea.
+  - Real guardrails:
+    - a Bluetooth proxy at the door;
+    - unlock only if a person is seen on the doorbell camera within 3 min of arrival;
+    - an NFC reader;
+    - auto-lock after a set time, with an exception for maintenance visits.
+- **unseen_queued_chime.** Requests are a plain doorbell chime on Google, Sonos or Echo speakers or a sound bar. Nobody asks for queueing; this confirms the "low" verdict.
+- **unseen_away_all_off.**
+  - "When the last person leaves: everything off, door locks, garage closes" is common.
+  - Another wants the previous state restored on return.
+  - One user's "turn everything off" automation turned itself off. The replies advise being selective.
 
 ## Realism verdict per pattern
 

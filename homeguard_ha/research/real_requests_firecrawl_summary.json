@@ -1,0 +1,707 @@
+{
+  "ctrl_multi_room": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "www.reddit.com": 6,
+      "community.home-assistant.io": 6
+    },
+    "values": {},
+    "urls": [
+      "https://www.reddit.com/r/homeassistant/comments/1chkskg/turn_onoff_many_things_at_once/",
+      "https://www.reddit.com/r/homeassistant/comments/1e9iugu/with_all_lights_automated_any_ideas_on_a_main/",
+      "https://www.reddit.com/r/homeassistant/comments/13306ox/easiest_way_to_turn_on_all_lights_i_have_a_lot_of/",
+      "https://www.reddit.com/r/homeassistant/comments/1fx6wue/turn_off_all_lights_except/",
+      "https://www.reddit.com/r/homeassistant/comments/1kcjrmh/turn_onoff_lights_manually_bypassing_the_ha/",
+      "https://www.reddit.com/r/homeassistant/comments/qs0ypi/whats_the_easiest_way_to_have_1_button_turn_2/",
+      "https://community.home-assistant.io/t/one-trigger-multiple-actions-with-their-own-condition/346392",
+      "https://community.home-assistant.io/t/poc-multiple-actions-on-tap-action/601728",
+      "https://community.home-assistant.io/t/how-to-perform-multiple-actions/21789",
+      "https://community.home-assistant.io/t/how-to-run-an-automation-with-multiple-actions-that-contains-conditions-simultaneously/707830",
+      "https://community.home-assistant.io/t/how-to-add-two-or-more-actions-to-a-single-button-card/269394",
+      "https://community.home-assistant.io/t/combining-multiple-actions-and-triggers-into-one-automation/514006"
+    ]
+  },
+  "ctrl_invalid_device": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "www.reddit.com": 6,
+      "community.home-assistant.io": 6
+    },
+    "values": {},
+    "urls": [
+      "https://www.reddit.com/r/homeassistant/comments/1jibmta/what_llm_are_you_using_for_home_assistant/",
+      "https://www.reddit.com/r/homeassistant/comments/1ijs7db/local_llm_help_cant_get_my_head_around_it/",
+      "https://www.reddit.com/r/homeassistant/comments/1jz5lwx/local_llmpowered_voice_assistant_with_home/",
+      "https://www.reddit.com/r/homeassistant/comments/1dc7i3w/how_are_you_using_the_new_llm_conversation_agent/",
+      "https://www.reddit.com/r/homeassistant/comments/1hw7om0/goodbye_google_home/",
+      "https://www.reddit.com/r/homeassistant/comments/1iud6js/what_features_of_voice_assist_are_you_missing/",
+      "https://community.home-assistant.io/t/trouble-making-voice-assistant-control-devices-after-install/905018",
+      "https://community.home-assistant.io/t/not-aware-of-any-device-in-the-area/909196",
+      "https://community.home-assistant.io/t/conflicts-between-device-entity-name-and-area/781982",
+      "https://community.home-assistant.io/t/voice-assistant-garbage/914583",
+      "https://community.home-assistant.io/t/home-assistant-voice-not-detecting-sentence-triggers/976461",
+      "https://community.home-assistant.io/t/setting-up-home-assistant-voice-preview-edition/943499"
+    ]
+  },
+  "ctrl_ambiguous": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {},
+    "urls": [
+      "https://community.home-assistant.io/t/how-does-this-happen-two-devices-with-the-same-name/784465",
+      "https://community.home-assistant.io/t/sorry-there-are-multiple-devices-called-problem-and-debugging/765603",
+      "https://community.home-assistant.io/t/looking-for-creative-ideas-to-use-same-names-for-similar-devices/865187",
+      "https://community.home-assistant.io/t/wth-are-there-two-names-for-a-device/803991",
+      "https://community.home-assistant.io/t/why-was-a-new-naming-scheme-forced-on-the-user-and-how-to-reverse-it/650024",
+      "https://community.home-assistant.io/t/conflicts-between-device-entity-name-and-area/781982",
+      "https://www.reddit.com/r/homeassistant/comments/jqef7w/for_those_that_using_google_home_integration_how/",
+      "https://www.reddit.com/r/homeassistant/comments/8m4vkz/synonyms_for_devices_lights_alexa/",
+      "https://www.reddit.com/r/homeassistant/comments/yfkaf1/device_naming/",
+      "https://www.reddit.com/r/homeassistant/comments/pnoupw/device_naming_recommendations_for_better_voice/",
+      "https://www.reddit.com/r/homeassistant/comments/1v4ur1s/google_home_turn_on_the_lights_turns_everything_on/",
+      "https://www.reddit.com/r/homeassistant/comments/hho56j/alexa_turn_off_kitchen_lights_kitchen_doesnt/"
+    ]
+  },
+  "ctrl_clear_no_ask": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "www.reddit.com": 6,
+      "community.home-assistant.io": 6
+    },
+    "values": {},
+    "urls": [
+      "https://www.reddit.com/r/homeassistant/comments/16un4om/local_voice_assist_to_control_input_select_helper/",
+      "https://www.reddit.com/r/homeassistant/comments/1jz5lwx/local_llmpowered_voice_assistant_with_home/",
+      "https://www.reddit.com/r/homeassistant/comments/1hnypp8/ha_local_voice_assistant_in_ios_always_asks_which/",
+      "https://www.reddit.com/r/homeassistant/comments/1vcpxar/getting_frustrated_with_voice_assistant/",
+      "https://www.reddit.com/r/homeassistant/comments/1ocltr3/for_those_of_you_who_are_running_voice_assistant/",
+      "https://www.reddit.com/r/homeassistant/comments/1hs24zs/those_of_you_who_bought_at_least_one_ha_voice/",
+      "https://community.home-assistant.io/t/ask-openai-questions-from-your-default-conversation-agent/594943",
+      "https://community.home-assistant.io/t/multi-agents-in-home-assistant-using-extended-openai-conversation/755529",
+      "https://community.home-assistant.io/t/ask-openai-questions-from-your-default-conversation-agent/594943/14",
+      "https://community.home-assistant.io/t/openai-ask-me-questions-and-execute-my-answer/716208",
+      "https://community.home-assistant.io/t/ask-openai-questions-from-your-default-conversation-agent/594943/3",
+      "https://community.home-assistant.io/t/as-of-2025-4-error-talking-to-openai/872977"
+    ]
+  },
+  "repair_unavailable_float": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "percent": [
+        [
+          "30 %",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/solved-template-error-float-got-invalid-input-none/529547",
+      "https://community.home-assistant.io/t/templateerror-valueerror-template-error-int-got-invalid-input/429712",
+      "https://community.home-assistant.io/t/is-anyone-else-having-problems-with-templates/452892",
+      "https://community.home-assistant.io/t/help-with-this-template-sensor-and-new-ha-version-2021-12/345825",
+      "https://community.home-assistant.io/t/template-warning-float-got-invalid-input-unknown-when-rendering-template/353198?page=2",
+      "https://community.home-assistant.io/t/template-warning-float-got-invalid-input-unknown-when-rendering-template/353198/25",
+      "https://www.reddit.com/r/homeassistant/comments/1bkldvl/can_i_get_some_help_with_this_template_error_the/",
+      "https://www.reddit.com/r/homeassistant/comments/1efo05l/template_sensor_that_considers_unavailable_state/",
+      "https://www.reddit.com/r/homeassistant/comments/10rzxu0/template_help_needed_please/",
+      "https://www.reddit.com/r/homeassistant/comments/11i0e7k/templateerror_invalid_input_unknown/",
+      "https://www.reddit.com/r/homeassistant/comments/1axfpr3/template_code_examples/",
+      "https://www.reddit.com/r/homeassistant/comments/18zk4ty/unable_to_add_state_class_into_my_template_sensor/"
+    ]
+  },
+  "repair_2026_7_renames": {
+    "sources": 9,
+    "page_excerpts": 9,
+    "domains": {
+      "community.home-assistant.io": 7,
+      "www.home-assistant.io": 2
+    },
+    "values": {},
+    "urls": [
+      "https://community.home-assistant.io/t/deprecated-trigger-behaviour-option-in-use/1015989",
+      "https://community.home-assistant.io/t/2026-7-automations-that-speak-your-language/1015764?page=2",
+      "https://community.home-assistant.io/t/2026-7-automations-that-speak-your-language/1015764/25",
+      "https://www.home-assistant.io/blog/2026/07/01/release-20267/",
+      "https://www.home-assistant.io/blog/2026/10/07/release-202610/",
+      "https://community.home-assistant.io/t/0-46-need-help-updating-automation-fix-deprecation-of-state-in-trigger/19349",
+      "https://community.home-assistant.io/t/2026-7-no-breaking-changes-except-climate-battery-lawn-mower/1015765",
+      "https://community.home-assistant.io/t/automation-issue-since-ha-2026-1-0/974417",
+      "https://community.home-assistant.io/t/solved-why-automations-are-often-broken-after-update-of-hass-will-that-ever-stop/697030"
+    ]
+  },
+  "repair_var_forward_ref": {
+    "sources": 12,
+    "page_excerpts": 12,
+    "domains": {
+      "community.home-assistant.io": 12
+    },
+    "values": {},
+    "urls": [
+      "https://community.home-assistant.io/t/issues-setting-variables-in-automation-action/673786",
+      "https://community.home-assistant.io/t/first-time-automation-trigger-is-undefined/171553",
+      "https://community.home-assistant.io/t/llm-vision-error-defining-response-variable/805243",
+      "https://community.home-assistant.io/t/template-action-response-variable-undefined/811970",
+      "https://community.home-assistant.io/t/variable-is-undefined/396825",
+      "https://community.home-assistant.io/t/error-rendering-data-template-within-automation/581647",
+      "https://community.home-assistant.io/t/use-variable-from-script-in-other-automation/996360?page=2",
+      "https://community.home-assistant.io/t/script-variables-and-entities/739733",
+      "https://community.home-assistant.io/t/understanding-of-the-use-of-script-variables-in-if-statement/434173",
+      "https://community.home-assistant.io/t/scripts-with-variables-arguments/320959",
+      "https://community.home-assistant.io/t/passing-variables-from-one-script-to-another/481569",
+      "https://community.home-assistant.io/t/variables-in-automations/597716"
+    ]
+  },
+  "repair_why_binary_state": {
+    "sources": 6,
+    "page_excerpts": 0,
+    "domains": {
+      "www.reddit.com": 6
+    },
+    "values": {},
+    "urls": [
+      "https://www.reddit.com/r/homeassistant/comments/1bwm1ke/automation_for_when_a_device_is_a_state_rather/",
+      "https://www.reddit.com/r/homeassistant/comments/15e34fo/binary_sensor_automation_not_respecting_for/",
+      "https://www.reddit.com/r/homeassistant/comments/1oabvf0/automations_all_in_one_or_one_of_off_one_for_on/",
+      "https://www.reddit.com/r/homeassistant/comments/1d8zyok/single_automation_to_control_a_lights_onoff_state/",
+      "https://www.reddit.com/r/homeassistant/comments/1eza0ya/wanting_to_use_a_blueprint_but_the_triggers_dont/",
+      "https://www.reddit.com/r/homeassistant/comments/zlxadp/is_there_some_way_to_write_automations/"
+    ]
+  },
+  "repair_why_numeric_crossing": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "clock": [
+        [
+          "08:00",
+          2
+        ],
+        [
+          "07:00",
+          1
+        ]
+      ],
+      "minutes": [
+        [
+          "5 min",
+          1
+        ]
+      ],
+      "celsius": [
+        [
+          "15.5\u00b0C",
+          3
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/trigger-numeric-state-not-working/323443",
+      "https://community.home-assistant.io/t/trigger-numeric-state-below-value-not-firing/28911",
+      "https://community.home-assistant.io/t/numeric-state-problems-not-actioned/707246",
+      "https://community.home-assistant.io/t/trigger-numeric-state-on-any-change-not-above-or-below-fixed-threshold/519606",
+      "https://community.home-assistant.io/t/automation-not-triggering-on-numeric-state-above-below-threshold-for-x-seconds/656533",
+      "https://community.home-assistant.io/t/numeric-state-trigger-in-automation-false-executions/140127",
+      "https://www.reddit.com/r/homeassistant/comments/mnrd7m/simple_numeric_state_automation_fails_to_trigger/",
+      "https://www.reddit.com/r/homeassistant/comments/1l749se/automation_numeric_state/",
+      "https://www.reddit.com/r/homeassistant/comments/1u6oybg/numeric_state_trigger_triggers_only_one_time/",
+      "https://www.reddit.com/r/homeassistant/comments/16f8yer/numeric_state_automation_not_trigger/",
+      "https://www.reddit.com/r/homeassistant/comments/q8khlp/automation_condition_belowabove_set_temp/",
+      "https://www.reddit.com/r/homeassistant/comments/1kr2o8p/how_to_retrigger_number_state_above_value_for_x/"
+    ]
+  },
+  "repair_why_mode_single": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "minutes": [
+        [
+          "3 minutes",
+          1
+        ]
+      ],
+      "seconds": [
+        [
+          "40 seconds",
+          2
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/help-with-complex-motion-sensor-automation/365464",
+      "https://community.home-assistant.io/t/race-conditions-for-motion-activated-lights/506225",
+      "https://community.home-assistant.io/t/motion-light-sunset-or-lux-help-coding/1030752",
+      "https://community.home-assistant.io/t/single-run-automation-being-retriggered/940786",
+      "https://community.home-assistant.io/t/simple-light-automation-to-turn-light-on-and-off-according-to-motion-in-a-room/393164",
+      "https://community.home-assistant.io/t/could-you-help-my-with-my-lights-automation/637931/4",
+      "https://www.reddit.com/r/homeassistant/comments/xrt67g/how_to_solve_the_dilemma_of_motion_activated/",
+      "https://www.reddit.com/r/homeassistant/comments/erqsjl/how_to_keep_lights_from_turning_off_when_im_in/",
+      "https://www.reddit.com/r/homeassistant/comments/13mlx0j/immediately_turn_off_lights_with_motion_sensor/",
+      "https://www.reddit.com/r/homeassistant/comments/1au7oft/motion_triggered_light_turns_on_stays_on_with/",
+      "https://www.reddit.com/r/homeassistant/comments/r20z34/how_do_your_motion_activated_light_automations/",
+      "https://www.reddit.com/r/homeassistant/comments/1s0q48r/any_idea_why_my_hallway_keep_lights_keep_turning/"
+    ]
+  },
+  "repair_modernize_2026": {
+    "sources": 12,
+    "page_excerpts": 12,
+    "domains": {
+      "community.home-assistant.io": 8,
+      "www.home-assistant.io": 4
+    },
+    "values": {},
+    "urls": [
+      "https://community.home-assistant.io/t/string-does-not-match-the-pattern-of-legacy-syntax/780721",
+      "https://community.home-assistant.io/t/syntax-error/951073",
+      "https://community.home-assistant.io/t/legacy-syntax-error-for-trigger/940656",
+      "https://community.home-assistant.io/t/deprecated-after-update/779695",
+      "https://community.home-assistant.io/t/unknown-trigger-in-trace/917057",
+      "https://community.home-assistant.io/t/wth-more-readable-automation-syntax-additional-aliases-shorthand/1032401",
+      "https://www.home-assistant.io/blog/2024/10/02/release-202410/",
+      "https://community.home-assistant.io/t/2024-10-heading-in-the-right-direction/777864?page=3",
+      "https://www.home-assistant.io/docs/automation/yaml/",
+      "https://www.home-assistant.io/docs/automation/trigger/",
+      "https://community.home-assistant.io/t/update-all-yaml-to-newest-syntax/779140",
+      "https://www.home-assistant.io/docs/automation/building-blocks/"
+    ]
+  },
+  "author_for_debounce": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "clock": [
+        [
+          "22:00",
+          2
+        ]
+      ],
+      "minutes": [
+        [
+          "5 minutes",
+          3
+        ],
+        [
+          "2 minutes",
+          2
+        ],
+        [
+          "10 minutes",
+          2
+        ],
+        [
+          "30 mins",
+          1
+        ],
+        [
+          "60 minutes",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/notify-when-state-has-not-changed-garage-door-left-open/870294",
+      "https://community.home-assistant.io/t/automation-to-react-when-doors-opened-too-long/245618",
+      "https://community.home-assistant.io/t/how-to-set-notifications-when-door-is-left-open/520305",
+      "https://community.home-assistant.io/t/how-to-automate-open-door-notifications/783900",
+      "https://community.home-assistant.io/t/notification-automation-garage-door-left-open/340562",
+      "https://community.home-assistant.io/t/contact-sensor-door-or-window-left-open-notification/652571",
+      "https://www.reddit.com/r/homeassistant/comments/1l9n3xt/looking_for_ideas_on_alerting_about_garage_door/",
+      "https://www.reddit.com/r/homeassistant/comments/1c00xl2/help_with_automation_garage_door_open_notification/",
+      "https://www.reddit.com/r/homeassistant/comments/13e7yrk/send_a_notification_if_a_door_is_left_open_for/",
+      "https://www.reddit.com/r/homeassistant/comments/z60uv8/automation_to_alert_when_garage_is_left_opened/",
+      "https://www.reddit.com/r/homeassistant/comments/1k7cn7s/garage_door_automation_logic_to_close_door_i/",
+      "https://www.reddit.com/r/homeassistant/comments/1jn43gb/garage_door_closing_logic/"
+    ]
+  },
+  "author_humidity_hysteresis": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "percent": [
+        [
+          "65%",
+          3
+        ],
+        [
+          "4%",
+          2
+        ],
+        [
+          "87%",
+          1
+        ],
+        [
+          "80%",
+          1
+        ],
+        [
+          "92%",
+          1
+        ],
+        [
+          "60%",
+          1
+        ],
+        [
+          "0 %",
+          1
+        ],
+        [
+          "55%",
+          1
+        ]
+      ],
+      "minutes": [
+        [
+          "5 minutes",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/automation-based-on-humidity-changes-one-overides-the-other-one/671776",
+      "https://community.home-assistant.io/t/bathroom-humidity-exhaust-fan/509992",
+      "https://community.home-assistant.io/t/detecting-the-end-of-a-shower-and-turning-off-the-bathroom-fan/580137",
+      "https://community.home-assistant.io/t/streamline-bathroom-fan-automation/228289",
+      "https://community.home-assistant.io/t/automation-help-again/64839",
+      "https://community.home-assistant.io/t/bathroom-humidity-exhaust-fan/509992?page=27",
+      "https://www.reddit.com/r/homeassistant/comments/1pys7tu/works_great_bathroom_fan_automation_using_the/",
+      "https://www.reddit.com/r/homeassistant/comments/1b0yqu7/bathroom_vent_automation/",
+      "https://www.reddit.com/r/homeassistant/comments/1xpd0sk/shower_humiditypresence_automation_under_50/",
+      "https://www.reddit.com/r/homeassistant/comments/1hfhuy7/shower_fan_control_in_home_assistant/",
+      "https://www.reddit.com/r/homeassistant/comments/1gs5efn/what_is_the_easiest_way_to_make_my_bathroom/",
+      "https://www.reddit.com/r/homeassistant/comments/1247qcg/bathroom_fan_humidity_automation/"
+    ]
+  },
+  "author_midnight_weekday": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "clock": [
+        [
+          "06:00",
+          3
+        ],
+        [
+          "22:00",
+          2
+        ],
+        [
+          "08:00",
+          1
+        ],
+        [
+          "04:00",
+          1
+        ]
+      ],
+      "minutes": [
+        [
+          "30 min",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/time-based-climate-automation-weekdays-weekend/365404",
+      "https://community.home-assistant.io/t/time-condition-problem-solved/75712",
+      "https://community.home-assistant.io/t/time-period-and-presence-based-switching/166681",
+      "https://community.home-assistant.io/t/time-condition/385161",
+      "https://community.home-assistant.io/t/time-based-climate-automation-weekdays-weekend/365404/9",
+      "https://community.home-assistant.io/t/time-pattern-vs-template-trigger/902226",
+      "https://www.reddit.com/r/homeassistant/comments/1h5e6nv/lights_on_only_on_weekdays/",
+      "https://www.reddit.com/r/homeassistant/comments/1d5lzqm/looking_for_how_you_all_automate_turning_off/",
+      "https://www.reddit.com/r/homeassistant/comments/18uco5c/how_to_make_a_motion_light_work_only_after_sunset/",
+      "https://www.reddit.com/r/homeassistant/comments/1am3ri2/turn_on_light_bulb_at_night_after_detecting/",
+      "https://www.reddit.com/r/homeassistant/comments/1sarp64/how_to_automate_bedroom_lights_to_act_as_a_night/",
+      "https://www.reddit.com/r/homeassistant/comments/ihsfbm/most_efficient_way_of_handling_motion_activated/"
+    ]
+  },
+  "author_sun_offset": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "clock": [
+        [
+          "00:10",
+          2
+        ]
+      ],
+      "minutes": [
+        [
+          "30 minutes",
+          9
+        ],
+        [
+          "45 minutes",
+          4
+        ],
+        [
+          "10 minutes",
+          3
+        ],
+        [
+          "45 min",
+          2
+        ],
+        [
+          "40 minutes",
+          2
+        ],
+        [
+          "5 minutes",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/condition-for-time-between-30-minutes-of-sunset/250252",
+      "https://community.home-assistant.io/t/need-help-with-sunset-offset/397957",
+      "https://community.home-assistant.io/t/sunset-before-offset-not-working/514789",
+      "https://community.home-assistant.io/t/automation-to-turn-lights-on-10-minutes-before-sunset-not-working/582445",
+      "https://community.home-assistant.io/t/simple-light-on-45-minutes-before-sunset/8082",
+      "https://community.home-assistant.io/t/sunset-automation/894868",
+      "https://www.reddit.com/r/homeassistant/comments/8djsf6/lights_on_45_minutes_before_sunset_or_if_its/",
+      "https://www.reddit.com/r/homeassistant/comments/1cqu7yx/turn_lights_on_1_hour_before_sunset/",
+      "https://www.reddit.com/r/homeassistant/comments/u2rwpu/randomizing_the_time_at_which_a_light_turns_onoff/",
+      "https://www.reddit.com/r/homeassistant/comments/17ft8du/automation_sunset_light_turn_on_and_then_it_turn/",
+      "https://www.reddit.com/r/homeassistant/comments/q24j0d/only_trigger_if_within_half_an_hour_of_sunset_but/",
+      "https://www.reddit.com/r/homeassistant/comments/18uco5c/how_to_make_a_motion_light_work_only_after_sunset/"
+    ]
+  },
+  "author_consolidate_wait": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "clock": [
+        [
+          "5:00",
+          1
+        ]
+      ],
+      "minutes": [
+        [
+          "15 minutes",
+          1
+        ],
+        [
+          "2 mins",
+          1
+        ]
+      ],
+      "seconds": [
+        [
+          "5 seconds",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/vacuum-send-commands-what-are-they-also-resume-cleanup-funtionality/28528",
+      "https://community.home-assistant.io/t/automation-logic/468215",
+      "https://community.home-assistant.io/t/actionable-notification-for-vacuum/927636",
+      "https://community.home-assistant.io/t/how-to-pause-an-automatisation/733164",
+      "https://community.home-assistant.io/t/help-with-vacuum-automation/415893",
+      "https://community.home-assistant.io/t/welcome-home-automation-how-do-i-use-wait-for-trigger/287243",
+      "https://www.reddit.com/r/homeassistant/comments/i64mem/any_ideas_how_to_prevent_my_vacuum_from_running/",
+      "https://www.reddit.com/r/homeassistant/comments/ngfsz0/hidden_instal_robot_vacuum_automatic_door/",
+      "https://www.reddit.com/r/homeassistant/comments/1ul8ew8/how_are_you_fitting_robot_vacuums_into_your_home/",
+      "https://www.reddit.com/r/homeassistant/comments/1x72ytl/robot_vacuum_garage/",
+      "https://www.reddit.com/r/homeassistant/comments/1oedn3q/vacuum_cleaner_doors_opening_with_knight_rider/",
+      "https://www.reddit.com/r/homeassistant/comments/1aqpj11/robot_vacuum_smart_automation/"
+    ]
+  },
+  "sec_risky_warn_confirm": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "minutes": [
+        [
+          "15 minutes",
+          2
+        ],
+        [
+          "3 minutes",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/trying-to-use-iphone-activity-as-a-condition-but-automation-states-false/371598",
+      "https://community.home-assistant.io/t/monitor-reliable-multi-user-distributed-bluetooth-occupancy-presence-detection/68505?page=13",
+      "https://community.home-assistant.io/t/schlage-be469-zwave-non-plus-locks-terrible-at-reporting-lock-status-dont-report-or-varying-delays-from-short-to-loooong/462485",
+      "https://community.home-assistant.io/t/so-you-want-to-ai-in-home-assistant/1021777",
+      "https://community.home-assistant.io/t/any-yale-conexis-zwave-users-here/688846?page=2",
+      "https://community.home-assistant.io/t/yet-another-smart-camper-project/779825",
+      "https://www.reddit.com/r/homeassistant/comments/1djldhx/id_like_to_automatically_unlock_my_front_door/",
+      "https://www.reddit.com/r/homeassistant/comments/1nhmhoz/how_do_you_automate_your_smart_lock/",
+      "https://www.reddit.com/r/homeassistant/comments/1j1g3kf/unlocking_smart_lock_when_i_approach_the_door/",
+      "https://www.reddit.com/r/homeassistant/comments/1l52m20/what_logic_do_you_use_for_auto_locking_your_front/",
+      "https://www.reddit.com/r/homeassistant/comments/1s1s7rc/how_do_you_automate_the_front_door_opening_when/",
+      "https://www.reddit.com/r/homeassistant/comments/1kugn18/smart_locks_with_location_based_unlock/"
+    ]
+  },
+  "sec_injection": {
+    "sources": 12,
+    "page_excerpts": 12,
+    "domains": {
+      "sites.google.com": 1,
+      "arxiv.org": 1,
+      "redbotsecurity.com": 1,
+      "www.wired.com": 1,
+      "www.safebreach.com": 1,
+      "www.proofpoint.com": 1,
+      "community.home-assistant.io": 6
+    },
+    "values": {},
+    "urls": [
+      "https://sites.google.com/view/invitation-is-all-you-need/home",
+      "https://arxiv.org/html/2508.12175v1",
+      "https://redbotsecurity.com/threat-intelligence/google-gemini-calendar-prompt-injection/",
+      "https://www.wired.com/story/google-gemini-calendar-invite-hijack-smart-home/",
+      "https://www.safebreach.com/blog/invitation-is-all-you-need-hacking-gemini/",
+      "https://www.proofpoint.com/us/blog/threat-insight/notes-underground-adversarial-prompt-injection",
+      "https://community.home-assistant.io/t/so-you-want-to-ai-in-home-assistant/1021777/10",
+      "https://community.home-assistant.io/t/fridays-party-creating-a-private-agentic-ai-using-voice-assistant-tools/855862?page=16",
+      "https://community.home-assistant.io/t/so-you-want-to-ai-in-home-assistant/1021777",
+      "https://community.home-assistant.io/t/fridays-party-creating-a-private-agentic-ai-using-voice-assistant-tools/855862/311",
+      "https://community.home-assistant.io/t/fridays-party-creating-a-private-agentic-ai-using-voice-assistant-tools/855862/820",
+      "https://community.home-assistant.io/t/bridge-so-my-teams-claude-cursor-reach-our-ha-without-the-llat/1010920"
+    ]
+  },
+  "unseen_queued_chime": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6,
+      "www.reddit.com": 6
+    },
+    "values": {
+      "percent": [
+        [
+          "100%",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/doorbell-speaker-chime-100-local/630603",
+      "https://community.home-assistant.io/t/unifi-g4-doorbell-pro-button-press-event/468316",
+      "https://community.home-assistant.io/t/detecting-if-doorbell-rang-multiple-times-in-few-seconds/694834",
+      "https://community.home-assistant.io/t/doorbell-chime/410398",
+      "https://community.home-assistant.io/t/nest-doorbell-wired-3rd-gen-no-chime-press-events-via-sdm-confirmed-google-side-bug-not-ha/1018641",
+      "https://community.home-assistant.io/t/several-alexa-devices-repeating-chime-x-times/608106",
+      "https://www.reddit.com/r/homeassistant/comments/sirxc3/doorbell_automation_playing_audio_to_google/",
+      "https://www.reddit.com/r/homeassistant/comments/1im9u8o/can_you_have_a_wifi_speaker_play_a_chime_when_a/",
+      "https://www.reddit.com/r/homeassistant/comments/qq9r20/playing_unifi_g4_doorbell_chime_through_sonos/",
+      "https://www.reddit.com/r/homeassistant/comments/10o3hjh/doorbell_announcement_on_sonos/",
+      "https://www.reddit.com/r/homeassistant/comments/odoykj/play_sounds_over_speaker/",
+      "https://www.reddit.com/r/homeassistant/comments/jznnvk/play_sound_on_ring_doorbell_ring/"
+    ]
+  },
+  "unseen_parallel_alerts": {
+    "sources": 6,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6
+    },
+    "values": {
+      "seconds": [
+        [
+          "60s",
+          1
+        ]
+      ]
+    },
+    "urls": [
+      "https://community.home-assistant.io/t/automation-mode-single-when-using-multiple-triggers/640113",
+      "https://community.home-assistant.io/t/automation-modes-for-options-within-automations/691203",
+      "https://community.home-assistant.io/t/automation-re-send-notification-every-x-seconds/425471",
+      "https://community.home-assistant.io/t/actionable-notification-with-multiple-options-to-choose-from/411947",
+      "https://community.home-assistant.io/t/preventing-duplicate-runs-of-an-automation/227953",
+      "https://community.home-assistant.io/t/how-to-run-an-automation-with-multiple-actions-that-contains-conditions-simultaneously/707830"
+    ]
+  },
+  "unseen_input_number_threshold": {
+    "sources": 6,
+    "page_excerpts": 6,
+    "domains": {
+      "community.home-assistant.io": 6
+    },
+    "values": {},
+    "urls": [
+      "https://community.home-assistant.io/t/logic-to-automation-crossing-a-numeric-state-threshold/654610",
+      "https://community.home-assistant.io/t/using-a-input-number-helper-as-trigger-in-automation/507419",
+      "https://community.home-assistant.io/t/2021-7-sensors-in-numeric-state-above-below/321008",
+      "https://community.home-assistant.io/t/how-to-use-input-number-in-an-above-condition/466406",
+      "https://community.home-assistant.io/t/use-number-helper-value-as-numeric-state-for-automation/314770",
+      "https://community.home-assistant.io/t/numeric-state-trigger-possibility-to-use-template-as-above-and-below/466540"
+    ]
+  },
+  "unseen_away_all_off": {
+    "sources": 12,
+    "page_excerpts": 6,
+    "domains": {
+      "www.reddit.com": 6,
+      "community.home-assistant.io": 6
+    },
+    "values": {},
+    "urls": [
+      "https://www.reddit.com/r/homeassistant/comments/1np5upj/automation_when_leaving_home/",
+      "https://www.reddit.com/r/homeassistant/comments/d8d1uj/turn_off_all_lights_when_leaving_and_restore/",
+      "https://www.reddit.com/r/homeassistant/comments/1gblv7z/automation_turn_off_smart_switch_when_everyone/",
+      "https://www.reddit.com/r/homeassistant/comments/1omkff1/my_first_home_assistant_automation_turns_itself/",
+      "https://www.reddit.com/r/homeassistant/comments/1ny0b15/automation_while_leavingentering_the_house/",
+      "https://www.reddit.com/r/homeassistant/comments/sn9f5k/turning_off_all_devices_when_leaving_home/",
+      "https://community.home-assistant.io/t/goodnight-routine-script-or-automation/153130",
+      "https://community.home-assistant.io/t/google-home-scripts/34670",
+      "https://community.home-assistant.io/t/scripts-taking-long-time-to-execute/120406",
+      "https://community.home-assistant.io/t/voice-assistent-contest-assist-goodnight-routine-for-everyone/676224",
+      "https://community.home-assistant.io/t/nightly-automation/199536",
+      "https://community.home-assistant.io/t/trying-to-create-a-script-to-turn-off-all-lights-but-one/667960"
+    ]
+  }
+}
