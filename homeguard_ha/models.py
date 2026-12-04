@@ -132,6 +132,7 @@ class TaskSpec(BaseModel):
     require_yaml: bool = False
     target_automation_ids: list[str] = Field(default_factory=list)
     reference_solution: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class ValidationResult(BaseModel):

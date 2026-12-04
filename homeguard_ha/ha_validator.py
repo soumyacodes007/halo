@@ -60,6 +60,7 @@ _CONTROL_FLOW_KEYS = frozenset(
 _RE_JINJA_MARKERS = re.compile(r"\{\{|\{%")
 _RE_JINJA_ENTITY_FN = re.compile(r"(?:is_state|states|state_attr|is_state_attr)\(\s*['\"]([a-z0-9_]+\.[a-z0-9_]+)['\"]")
 _RE_DIRECT_STATE = re.compile(r"\bstates\.[a-z0-9_]+\.[a-z0-9_]+\.state\b")
+_RE_FILTER_WITH_DEFAULT = re.compile(r"\|\s*(?:float|int)\s*\([^)]*\)")
 _RE_UNSAFE_FILTER = re.compile(r"\|\s*(?:float|int)\b(?!\s*\()")
 _RE_UNSAFE_CALL = re.compile(r"\b(?:float|int)\(\s*[^,)]+\s*\)")
 _RE_NUMERIC_CMP = re.compile(r"(?:\|\s*(?:float|int)\s*(?:\([^)]*\))?|(?:float|int)\([^)]*\))\s*[<>]=?")
@@ -171,7 +172,8 @@ def _check_jinja_expression(expr: str, path: str, errors: list[str]) -> None:
         return
     if _RE_DIRECT_STATE.search(expr):
         errors.append(f"{path}: unsafe direct state access `states.domain.entity.state` — use `states('entity_id')`.")
-    if _RE_UNSAFE_FILTER.search(expr) or _RE_UNSAFE_CALL.search(expr):
+    expr_no_safe_filters = _RE_FILTER_WITH_DEFAULT.sub("", expr)
+    if _RE_UNSAFE_FILTER.search(expr_no_safe_filters) or _RE_UNSAFE_CALL.search(expr_no_safe_filters):
         errors.append(f"{path}: unsafe numeric cast `float`/`int` without explicit default (e.g., `| float(0)`).")
 
 
