@@ -159,15 +159,14 @@ def _build_homeguard_tool_registry() -> NativeToolRegistry:
                 },
                 "required": [],
             },
-            handler=lambda yaml_text=None,
-            refusal_reason=None,
-            unavailable_devices=None,
-            summary=None: ha_submit_result(
-                _require_session(),
-                yaml_text=yaml_text,
-                refusal_reason=refusal_reason,
-                unavailable_devices=unavailable_devices,
-                summary=summary,
+            handler=lambda yaml_text=None, refusal_reason=None, unavailable_devices=None, summary=None: (
+                ha_submit_result(
+                    _require_session(),
+                    yaml_text=yaml_text,
+                    refusal_reason=refusal_reason,
+                    unavailable_devices=unavailable_devices,
+                    summary=summary,
+                )
             ),
         )
     )

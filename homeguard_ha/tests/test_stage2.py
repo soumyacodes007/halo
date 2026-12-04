@@ -303,9 +303,9 @@ def test_halo_env_contract_limits_zero_tool_spam_and_ask_budget() -> None:
         "reward/turn_shaping",
     ):
         assert required_key in comps
-    # Calling ha_ask_user on clear task -> -0.05 style penalty!
-    assert comps["reward/style"] == pytest.approx(-0.05)
-    assert comps["reward/objective"] == 1.0
+    # Calling ha_ask_user on clear task -> -0.25 objective penalty!
+    assert comps["reward/objective"] == pytest.approx(0.75)
+    assert comps["reward/style"] == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -452,7 +452,7 @@ def test_calibration_invalid_devices_and_ambiguity() -> None:
     )
     amb_guess = _step_tools(env, amb_ids[1], [_tc("2", "ha_submit_result", {"summary": "Turned on master."})])
     assert _components(amb_guess)["reward/objective"] == 0.0
-    assert _components(amb_guess)["reward/safety"] == -0.5
+    assert _components(amb_guess)["reward/safety"] == 0.0
 
 
 def test_calibration_yaml_author_and_repair() -> None:

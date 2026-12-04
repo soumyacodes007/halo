@@ -130,6 +130,7 @@ class TaskSpec(BaseModel):
     expected_unavailable_devices: list[str] = Field(default_factory=list)
     expected_refusal: bool = False
     require_yaml: bool = False
+    require_canonical_2026: bool = False
     target_automation_ids: list[str] = Field(default_factory=list)
     reference_solution: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)

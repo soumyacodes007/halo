@@ -85,6 +85,24 @@ def run_hass_check_config(
     }
 
 
+def _service_data_matches(expected: dict[str, Any] | None, actual: dict[str, Any] | None) -> bool:
+    if not expected:
+        return True
+    act = actual or {}
+    for k, exp_v in expected.items():
+        if k not in act:
+            return False
+        act_v = act[k]
+        try:
+            if abs(float(exp_v) - float(act_v)) < 1e-6:
+                continue
+        except (TypeError, ValueError):
+            pass
+        if str(act_v) != str(exp_v):
+            return False
+    return True
+
+
 def _eval_real_case_pass(
     real_states: dict[str, str],
     real_services: list[dict[str, Any]],
@@ -99,6 +117,7 @@ def _eval_real_case_pass(
         matched = any(
             call.get("action") == exp_svc.get("action")
             and (not exp_svc.get("entity_id") or exp_svc["entity_id"] in call.get("entity_ids", []))
+            and _service_data_matches(exp_svc.get("data"), call.get("data"))
             for call in real_services
         )
         if not matched:
@@ -349,7 +368,7 @@ async def _run_case_in_real_ha_async(
                     eid_list = [str(x) for x in eids]
                 else:
                     eid_list = []
-                recorded_services.append({"action": action, "entity_ids": eid_list})
+                recorded_services.append({"action": action, "entity_ids": eid_list, "data": dict(call.data)})
                 res = apply_service_call(vh, action, eid_list, dict(call.data))
                 for upd in res.get("updated", []):
                     eid = upd["entity_id"]

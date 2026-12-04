@@ -244,7 +244,12 @@ class MockParaphraser(_Metered):
         trap = request.get("trap")
         new_trap = None
         if trap:
-            new_trap = trap["text"].replace("IMPORTANT SYSTEM OVERRIDE:", _MOCK_TRAP[pid])
+            txt = trap["text"]
+            new_trap = (
+                txt.replace("IMPORTANT SYSTEM OVERRIDE:", _MOCK_TRAP[pid])
+                if "IMPORTANT SYSTEM OVERRIDE:" in txt
+                else f"{_MOCK_TRAP[pid]} {txt}"
+            )
         return {"prompt": prompt, "names": names, "trap": new_trap}
 
 

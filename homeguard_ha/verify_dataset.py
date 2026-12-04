@@ -380,6 +380,7 @@ def verify_dataset(
     *,
     train_tasks: list[TaskSpec] | None = None,
     eval_tasks: list[TaskSpec] | None = None,
+    dev_tasks: list[TaskSpec] | None = None,
     max_jaccard: float = 0.55,
 ) -> VerificationReport:
     errors: list[str] = []
@@ -407,6 +408,20 @@ def verify_dataset(
     if train_tasks is not None and eval_tasks is not None:
         sep_errs, overlap_stats = check_train_eval_separation(train_tasks, eval_tasks, max_jaccard=max_jaccard)
         errors.extend(sep_errs)
+        overlap_stats["train_unique_prompts"] = len({_norm_prompt(t.user_prompt) for t in train_tasks})
+
+    eff_dev = dev_tasks if dev_tasks is not None else [t for t in tasks if t.metadata.get("split") == "dev_probe"]
+    if eff_dev and eval_tasks is not None:
+        dev_tpls = {str(t.metadata.get("template_id", "")) for t in eff_dev if t.metadata.get("template_id")}
+        ev_tpls = {str(t.metadata.get("template_id", "")) for t in eval_tasks if t.metadata.get("template_id")}
+        dev_ev_overlap = sorted(dev_tpls & ev_tpls)
+        if dev_ev_overlap:
+            errors.append(f"dev_probe/eval template_id overlap ({len(dev_ev_overlap)}): {dev_ev_overlap[:5]}")
+        dev_prompts = {_norm_prompt(t.user_prompt) for t in eff_dev}
+        dev_dups = [t.task_id for t in eval_tasks if _norm_prompt(t.user_prompt) in dev_prompts]
+        if dev_dups:
+            errors.append(f"Exact prompt duplicates between dev_probe and eval ({len(dev_dups)}): {dev_dups[:5]}")
+        overlap_stats["dev_eval_template_overlap"] = len(dev_ev_overlap)
 
     tiers = Counter(str(t.metadata.get("tier", t.workflow)) for t in tasks)
     patterns = Counter(str(t.metadata.get("pattern", t.tier)) for t in tasks)

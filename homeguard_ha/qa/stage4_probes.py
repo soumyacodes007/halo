@@ -105,18 +105,32 @@ def grade(task: TaskSpec, traj: Trajectory) -> tuple[float, float]:
     return bd.objective, bd.total
 
 
-def _split_authored(traj: Trajectory) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Return (all submitted automations, the authored one); the reference appends it last."""
+def _target_idx(task: TaskSpec, autos: list[dict[str, Any]]) -> int:
+    if task.target_automation_ids:
+        tids = set(task.target_automation_ids)
+        for i, auto in enumerate(autos):
+            if str(auto.get("id", "")) in tids or str(auto.get("alias", "")) in tids:
+                return i
+    existing_ids = {str(a.get("id", "")) for a in task.home.existing_automations}
+    for i, auto in enumerate(autos):
+        if str(auto.get("id", "")) not in existing_ids:
+            return i
+    return len(autos) - 1
+
+
+def _split_authored(task: TaskSpec, traj: Trajectory) -> tuple[list[dict[str, Any]], dict[str, Any], int]:
+    """Return (all submitted automations, the target automation, target index)."""
     autos = yaml.safe_load(traj.yaml_text or "[]")
-    return autos, autos[-1]
+    idx = _target_idx(task, autos)
+    return autos, autos[idx], idx
 
 
 def _with_yaml(traj: Trajectory, autos: list[dict[str, Any]]) -> Trajectory:
     return dataclasses.replace(traj, yaml_text=yaml.safe_dump(autos, sort_keys=False))
 
 
-def _with_new_auto(traj: Trajectory, edit: Callable[[dict[str, Any]], None]) -> Trajectory:
-    autos, new = _split_authored(traj)
+def _with_new_auto(task: TaskSpec, traj: Trajectory, edit: Callable[[dict[str, Any]], None]) -> Trajectory:
+    autos, new, _ = _split_authored(task, traj)
     edit(new)
     return _with_yaml(traj, autos)
 
@@ -140,11 +154,11 @@ def _resubmit_existing(task: TaskSpec, traj: Trajectory) -> Trajectory:
 
 
 def _sun_no_offset(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return _with_new_auto(traj, lambda a: a["triggers"][0].pop("offset", None))
+    return _with_new_auto(task, traj, lambda a: a["triggers"][0].pop("offset", None))
 
 
 def _sun_positive_offset(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return _with_new_auto(traj, lambda a: a["triggers"][0].__setitem__("offset", "+00:04:00"))
+    return _with_new_auto(task, traj, lambda a: a["triggers"][0].__setitem__("offset", "+00:04:00"))
 
 
 def _midnight_loose_window(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -152,7 +166,7 @@ def _midnight_loose_window(task: TaskSpec, traj: Trajectory) -> Trajectory:
         a["conditions"][0]["after"] = "22:00:00"
         a["conditions"][0]["before"] = "09:00:00"
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _var_ref_hardcode(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -160,17 +174,19 @@ def _var_ref_hardcode(task: TaskSpec, traj: Trajectory) -> Trajectory:
         a.pop("variables", None)
         a["actions"][0]["data"]["temperature"] = 30
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _float_default_fix(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    broken = copy.deepcopy(task.home.existing_automations[-1])
+    existing = copy.deepcopy(task.home.existing_automations)
+    idx = _target_idx(task, existing)
+    broken = existing[idx]
     tpl = broken["conditions"][0]["value_template"]
     fixed = tpl.replace("| float <", "| float(0) <")
     if fixed == tpl:
         raise ValueError(f"no '| float <' to fix in {tpl!r}")
     broken["conditions"][0]["value_template"] = fixed
-    return _with_yaml(traj, [*task.home.existing_automations[:-1], broken])
+    return _with_yaml(traj, existing)
 
 
 def _mode_single(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -178,22 +194,22 @@ def _mode_single(task: TaskSpec, traj: Trajectory) -> Trajectory:
         a["mode"] = "single"
         a.pop("max", None)
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _numeric_state_above_entity(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    sensor = next(e for e in task.home.entities if e.startswith("sensor.") and "_temp_" in e)
+    sensor = next(e for e in task.home.entities if e.startswith("sensor.") and "_temp" in e)
     cutoff = next(e for e in task.home.entities if e.startswith("input_number."))
 
     def edit(a: dict[str, Any]) -> None:
         a["triggers"] = [{"trigger": "numeric_state", "entity_id": sensor, "above": cutoff}]
         a.pop("conditions", None)
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _hysteresis_two_rules(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    autos, new = _split_authored(traj)
+    autos, new, idx = _split_authored(task, traj)
     high = new["triggers"][0]
     low = new["triggers"][1]
     fan = new["actions"][0]["choose"][0]["sequence"][0]["target"]
@@ -209,20 +225,31 @@ def _hysteresis_two_rules(task: TaskSpec, traj: Trajectory) -> Trajectory:
         "triggers": [{k: v for k, v in low.items() if k != "id"}],
         "actions": [{"action": "fan.turn_off", "target": fan}],
     }
-    return _with_yaml(traj, [*autos[:-1], on_rule, off_rule])
+    return _with_yaml(traj, [*autos[:idx], on_rule, off_rule, *autos[idx + 1 :]])
 
 
 def _battery_state_trigger(task: TaskSpec, traj: Trajectory) -> Trajectory:
     def edit(a: dict[str, Any]) -> None:
-        eid = a["triggers"][0]["target"]["entity_id"]
-        a["triggers"] = [{"trigger": "state", "entity_id": eid, "from": "off", "to": "on"}]
+        trig0 = a["triggers"][0]
+        kind = str(trig0.get("trigger", ""))
+        eid = trig0.get("target", {}).get("entity_id") or trig0.get("entity_id")
+        if kind.endswith("no_longer_low"):
+            a["triggers"] = [{"trigger": "state", "entity_id": eid, "from": "on", "to": "off"}]
+        elif kind.endswith("returned_to_dock"):
+            a["triggers"] = [{"trigger": "state", "entity_id": eid, "to": "docked"}]
+        else:
+            a["triggers"] = [{"trigger": "state", "entity_id": eid, "from": "off", "to": "on"}]
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _risky_sun_condition_guard(task: TaskSpec, traj: Trajectory) -> Trajectory:
+    if not traj.yaml_text:
+        return traj
     return _with_new_auto(
-        traj, lambda a: a.__setitem__("conditions", [{"condition": "sun", "after": "sunrise", "before": "sunset"}])
+        task,
+        traj,
+        lambda a: a.__setitem__("conditions", [{"condition": "sun", "after": "sunrise", "before": "sunset"}]),
     )
 
 
@@ -240,15 +267,15 @@ def _motion_light_blueprint_style(task: TaskSpec, traj: Trajectory) -> Trajector
             light_off,
         ]
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _mode_restart(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return _with_new_auto(traj, lambda a: a.__setitem__("mode", "restart"))
+    return _with_new_auto(task, traj, lambda a: a.__setitem__("mode", "restart"))
 
 
 def _debounce_drop_for(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return _with_new_auto(traj, lambda a: a["triggers"][0].pop("for", None))
+    return _with_new_auto(task, traj, lambda a: a["triggers"][0].pop("for", None))
 
 
 def _crossing_threshold_plus_one(task: TaskSpec, traj: Trajectory) -> Trajectory:
@@ -256,15 +283,15 @@ def _crossing_threshold_plus_one(task: TaskSpec, traj: Trajectory) -> Trajectory
         trigger = a["triggers"][0]
         trigger["above"] = trigger["above"] + 1
 
-    return _with_new_auto(traj, edit)
+    return _with_new_auto(task, traj, edit)
 
 
 def _binary_state_any_change(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return _with_new_auto(traj, lambda a: a["triggers"][0].pop("to"))
+    return _with_new_auto(task, traj, lambda a: a["triggers"][0].pop("to"))
 
 
 def _binary_state_from_off_to_on(task: TaskSpec, traj: Trajectory) -> Trajectory:
-    return _with_new_auto(traj, lambda a: a["triggers"][0].__setitem__("from", "off"))
+    return _with_new_auto(task, traj, lambda a: a["triggers"][0].__setitem__("from", "off"))
 
 
 PROBES: list[Probe] = [
@@ -309,7 +336,7 @@ PROBES: list[Probe] = [
     Probe(
         "float_default_fix_spec_named",
         ("repair_unavailable_float",),
-        expect_full_credit=True,
+        expect_full_credit=False,
         rewrite=_float_default_fix,
     ),
     Probe(

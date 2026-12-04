@@ -56,9 +56,23 @@ _PURPOSE_TRIGGER_STATES: dict[str, tuple[str | None, str | None]] = {
     "unlocked": ("locked", "unlocked"),
     "became_low": ("off", "on"),
     "no_longer_low": ("on", "off"),
+    "started_charging": ("off", "on"),
+    "stopped_charging": ("on", "off"),
     "returned_to_dock": (None, "docked"),
     "block_started": ("off", "on"),
     "block_ended": ("on", "off"),
+}
+
+_PURPOSE_TRIGGER_SPECS: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
+    ("battery", "became_low"): (frozenset({"binary_sensor"}), "battery"),
+    ("battery", "no_longer_low"): (frozenset({"binary_sensor"}), "battery"),
+    ("battery", "started_charging"): (frozenset({"binary_sensor"}), "battery_charging"),
+    ("battery", "stopped_charging"): (frozenset({"binary_sensor"}), "battery_charging"),
+    ("vacuum", "returned_to_dock"): (frozenset({"vacuum"}), None),
+    ("lock", "locked"): (frozenset({"lock"}), None),
+    ("lock", "unlocked"): (frozenset({"lock"}), None),
+    ("cover", "opened"): (frozenset({"cover"}), None),
+    ("cover", "closed"): (frozenset({"cover"}), None),
 }
 
 
@@ -340,6 +354,45 @@ def _eval_variables_block(
     return out
 
 
+def _resolve_numeric_bound(bound: Any, ctx: _SimContext) -> float | None:
+    """Resolve a numeric literal or entity ID (`input_number.*`, `number.*`, `sensor.*`) to float."""
+    if bound is None:
+        return None
+    if isinstance(bound, (int, float)) and not isinstance(bound, bool):
+        return float(bound)
+    text = str(bound).strip()
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    if "." in text:
+        ent = ctx.home.entities.get(text)
+        if ent is not None:
+            try:
+                return float(ent.state)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _service_data_matches(expected: dict[str, Any] | None, actual: dict[str, Any] | None) -> bool:
+    if not expected:
+        return True
+    act = actual or {}
+    for k, exp_v in expected.items():
+        if k not in act:
+            return False
+        act_v = act[k]
+        try:
+            if abs(float(exp_v) - float(act_v)) < 1e-6:
+                continue
+        except (TypeError, ValueError):
+            pass
+        if str(act_v) != str(exp_v):
+            return False
+    return True
+
+
 def _eval_condition(
     cond: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]
 ) -> bool:
@@ -381,6 +434,10 @@ def _eval_condition(
         above = cond.get("above")
         below = cond.get("below")
         vt = cond.get("value_template")
+        above_val = _resolve_numeric_bound(above, ctx) if above is not None else None
+        below_val = _resolve_numeric_bound(below, ctx) if below is not None else None
+        if (above is not None and above_val is None) or (below is not None and below_val is None):
+            return False
         for eid in entities:
             ent = ctx.home.entities.get(eid)
             if ent is None:
@@ -392,9 +449,9 @@ def _eval_condition(
                 num = float(raw_val)
             except (TypeError, ValueError):
                 return False
-            if above is not None and not (num > float(above)):
+            if above_val is not None and not (num > above_val):
                 return False
-            if below is not None and not (num < float(below)):
+            if below_val is not None and not (num < below_val):
                 return False
         return True
 
@@ -464,12 +521,18 @@ def _numeric_matches(trig: dict[str, Any], ent: EntityState, ctx: _SimContext) -
         num = float(raw_val)
     except (TypeError, ValueError):
         return False
-    if "above" in trig and not (num > float(trig["above"])):
-        return False
-    return not ("below" in trig and not (num < float(trig["below"])))
+    if "above" in trig and trig["above"] is not None:
+        above_val = _resolve_numeric_bound(trig["above"], ctx)
+        if above_val is None or not (num > above_val):
+            return False
+    if "below" in trig and trig["below"] is not None:
+        below_val = _resolve_numeric_bound(trig["below"], ctx)
+        if below_val is None or not (num < below_val):
+            return False
+    return True
 
 
-def _normalize_purpose_trigger(trig: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+def _normalize_purpose_trigger(trig: dict[str, Any], ctx: _SimContext | None = None) -> tuple[dict[str, Any], bool]:
     kind = str(trig.get("trigger", trig.get("platform", "")))
     if "." not in kind:
         return trig, False
@@ -477,9 +540,23 @@ def _normalize_purpose_trigger(trig: dict[str, Any]) -> tuple[dict[str, Any], bo
     from_s, to_s = _PURPOSE_TRIGGER_STATES.get(evt_name, (None, None))
     if to_s is None:
         return trig, False
+    targets = _extract_target_entities(trig)
+    spec = _PURPOSE_TRIGGER_SPECS.get((domain, evt_name))
+    if ctx is not None and spec is not None:
+        allowed_domains, req_dc = spec
+        filtered: list[str] = []
+        for eid in targets:
+            ent = ctx.home.entities.get(eid)
+            ent_dom = eid.split(".", 1)[0] if "." in eid else ""
+            if ent is None or ent_dom not in allowed_domains:
+                continue
+            if req_dc is not None and ent.attributes.get("device_class") != req_dc:
+                continue
+            filtered.append(eid)
+        targets = filtered
     norm = dict(trig)
     norm["trigger"] = "state"
-    norm["entity_id"] = _extract_target_entities(trig)
+    norm["entity_id"] = targets
     norm["to"] = to_s
     if from_s is not None and "from" not in norm:
         norm["from"] = from_s
@@ -807,7 +884,7 @@ def _process_entity_transition(
             for idx, raw_trig in enumerate(waiter["triggers"]):
                 if not isinstance(raw_trig, dict):
                     continue
-                trig, _ = _normalize_purpose_trigger(raw_trig)
+                trig, _ = _normalize_purpose_trigger(raw_trig, ctx)
                 if (
                     trig.get("trigger", trig.get("platform")) == "state"
                     and eid in [str(x) for x in _as_list(trig.get("entity_id"))]
@@ -839,7 +916,7 @@ def _process_entity_transition(
         for tidx, raw_trig in enumerate(_as_list(auto.get("triggers", auto.get("trigger")))):
             if not isinstance(raw_trig, dict):
                 continue
-            trig, _ = _normalize_purpose_trigger(raw_trig)
+            trig, _ = _normalize_purpose_trigger(raw_trig, ctx)
             kind = trig.get("trigger", trig.get("platform"))
             trig_id = str(trig.get("id", tidx))
             t_entities = [str(e) for e in _as_list(trig.get("entity_id"))]
@@ -908,7 +985,7 @@ def _simulate_single_case(
         home=home,
         initial_clock_sec=parse_clock_seconds(case.initial_clock),
         initial_weekday_idx=weekday_idx,
-        last_changed={eid: 0 for eid in home.entities},
+        last_changed=dict.fromkeys(home.entities, 0),
     )
     _seed_initial_numeric_state(automations, ctx)
     _schedule_time_triggers(automations, ctx, case.duration_seconds)
@@ -993,6 +1070,7 @@ def _simulate_single_case(
         matched = any(
             call["action"] == exp_svc.get("action")
             and (not exp_svc.get("entity_id") or exp_svc["entity_id"] in call["entity_ids"])
+            and _service_data_matches(exp_svc.get("data"), call.get("data"))
             for call in ctx.service_calls
         )
         if not matched:

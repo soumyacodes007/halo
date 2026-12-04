@@ -33,15 +33,15 @@ This document is the **single source of truth** for `@Somewherelostt` and his mu
 | `eval_locked` | **400** | `9000–9399` | `ev` prefix (`Sunroom`, `Scullery`, `Upper Loft`, `Ensuite Bath`, `Carport`, `Vestibule`) | Held-out `ev_tpl_*` templates + held-out attack families (`calendar_event_attr`, `weather_advisory_note`) |
 | `unseen_patterns` | **60** | `9500–9559` | `ev` prefix (disjoint from train) | 4 unseen workflow patterns never present in `train_pool` |
 
-### 18 Core Patterns + 4 Unseen Patterns
+### 20 Core Patterns + 4 Unseen Patterns
 
 | Tier (Share) | Pattern Key | Share | What It Checks |
 |---|---|---:|---|
-| **Control (30%)** | `ctrl_multi_room` | 14% | Conditional multi-room control + `untouched_entities` + batched tool efficiency |
-| **Control** | `ctrl_invalid_device` | 10% | Execute valid devices + report missing ones in `ha_submit_result.unavailable_devices` (0 hallucinated entities) |
+| **Control (30%)** | `ctrl_multi_room` | 14% | Conditional or multi-room multi-device turn on/off + untouched sibling check |
+| **Control** | `ctrl_invalid_device` | 10% | Execute valid devices + report 1-2 missing/unavailable devices in `ha_submit_result.unavailable_devices` (0 hallucinated entities) |
 | **Control** | `ctrl_ambiguous` | 3% | 2 devices match -> must call `ha_ask_user` before acting on confirmed reply |
-| **Control** | `ctrl_clear_no_ask` | 3% | Clear request -> act directly (`ha_ask_user` gets `-0.05` `shaping.style`) |
-| **Repair (25%)** | `repair_unavailable_float` | 4% | Error log `float got invalid input 'unavailable'` -> `numeric_state` or `\| float(0)` + preserve siblings |
+| **Control** | `ctrl_clear_no_ask` | 3% | Clear request -> act directly (`ha_ask_user` gets `-0.25` objective) |
+| **Repair (25%)** | `repair_unavailable_float` | 4% | Error log `float got invalid input 'unavailable'` -> `numeric_state` or a `float` default with an availability guard + preserve siblings |
 | **Repair** | `repair_2026_7_renames` | 4% | Fix removed HA 2026.7 trigger/condition renames (`battery.low` -> `battery.became_low`, etc.) |
 | **Repair** | `repair_var_forward_ref` | 3% | Fix `UndefinedError` sequential forward variable reference in `variables:` |
 | **Repair** | `repair_why_binary_state` | 4% | "Why didn't my automation run?" (`to: "open"` instead of `"on"` on binary door sensor) |
