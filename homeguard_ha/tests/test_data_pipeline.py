@@ -558,3 +558,60 @@ def test_short_simulated_replies_do_not_trip_the_secret_guard() -> None:
     task = generate_task("ctrl_ambiguous", "train", 1001)
     task.user_responses = ["yes", *task.user_responses]
     reject_secret_leak(task, {"original": "yes please turn it on"})
+
+
+def test_malformed_imported_verdict_is_a_call_error(tmp_path: Path) -> None:
+    verdicts = tmp_path / "v.jsonl"
+    verdicts.write_text(json.dumps({"task_id": "t", "request_sha": "abc", "answer": ["equivalent"]}) + "\n")
+    fam = FamilyConfig(name="J", label="j", backend="import", model="j", prompt_id="J1", answers_path=str(verdicts))
+    with pytest.raises(ValueError, match="no imported answer object"):
+        ImportParaphraser(fam).complete("t", {"request_sha": "abc"})
+
+
+def test_cache_skips_a_line_cut_short_by_an_interrupted_run(tmp_path: Path) -> None:
+    cmd_build(_build_args(tmp_path, "mock", split="unseen"))
+    cache = next(tmp_path.glob("paraphrase_cache*.jsonl"))
+    cache.write_text(cache.read_text() + '{"key": "abc", "answ')
+    cmd_build(_build_args(tmp_path, "mock", split="unseen"))
+    stats = json.loads((tmp_path / "shards" / "unseen__all.stats.json").read_text())
+    assert stats["usage"] == {}
+
+
+def test_imported_judge_needs_imported_answers(tmp_path: Path) -> None:
+    cfg = tmp_path / "cfg.yaml"
+    fams = {
+        "A": {"label": "api-a", "backend": "openai_compat", "model": "a", "prompt_id": "P1", "api_key_env": "K"},
+        "B": {"label": "batch-b", "backend": "import", "model": "b", "prompt_id": "P2"},
+        "JA": {"label": "batch-j", "backend": "import", "model": "j", "prompt_id": "J1"},
+    }
+    sf = {"train": "A", "dev_probe": "A", "eval_locked": "B", "unseen": "B"}
+    cfg.write_text(json.dumps({"families": fams, "split_family": sf, "split_judge": {"train": "JA"}}))
+    with pytest.raises(ValueError, match="imported judge"):
+        build_family_plan(cfg, "api")
+
+
+def test_merge_refuses_eval_written_by_train_model_under_another_label() -> None:
+    splits = {"train": {"paraphrasers": {"mistral/large:P1": 3}}, "unseen": {"paraphrasers": {"other/large:P2": 1}}}
+    with pytest.raises(SystemExit, match="shares family"):
+        reject_shared_family(splits)
+
+
+def test_fairness_check_tolerates_repeats_and_filler_words() -> None:
+    night = generate_task("author_midnight_weekday", "train", 1003)
+    assert (
+        check_prompt_rewrite(
+            night,
+            "when Hallway motion triggers from 22:00 (yes, 22:00) overnight until 06:00 on weekdays (mon-fri), turn "
+            "on Hallway light and preserve existing rules",
+        )
+        == []
+    )
+    debounce = generate_task("author_for_debounce", "train", 1002)
+    assert (
+        check_prompt_rewrite(
+            debounce,
+            "write an automation that turns on Living Room light only if Hallway door stays open for 3 whole "
+            "minutes (cancel if shut sooner) and keep existing rules",
+        )
+        == []
+    )

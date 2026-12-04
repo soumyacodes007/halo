@@ -74,7 +74,13 @@ _UNITS = MappingProxyType(
         "°": "deg", "°c": "deg", "°f": "deg", "deg": "deg", "degree": "deg", "degrees": "deg", "c": "deg", "f": "deg",
     }
 )  # fmt: skip
-_RE_NUMBER_UNIT = re.compile(r"(?<![\w.:])(\d+(?:\.\d+)?)\s*(°[cf]?|%|[a-z]+)?", re.IGNORECASE)
+# A number, up to two filler words ("3 whole minutes"), then a unit.
+_RE_NUMBER_UNIT = re.compile(
+    r"(?<![\w.:])(\d+(?:\.\d+)?)\s*(?:[a-z]+\s+){0,2}?("
+    + "|".join(sorted(map(re.escape, _UNITS), key=len, reverse=True))
+    + r")(?![a-z])",
+    re.IGNORECASE,
+)
 _THRESHOLD_WORDS = ("above", "below")
 # Action words of a control request, each folded to the action it asks for.
 _ACTIONS = MappingProxyType(
@@ -176,9 +182,7 @@ def _number_units(text: str) -> set[tuple[str, str]]:
     """(number, unit) for each number followed by a unit word or sign."""
     out: set[tuple[str, str]] = set()
     for num, unit in _RE_NUMBER_UNIT.findall(text):
-        norm = _UNITS.get(unit.lower()) if unit else None
-        if norm:
-            out.add((num, norm))
+        out.add((num, _UNITS[unit.lower()]))
     return out
 
 
@@ -325,8 +329,8 @@ def check_prompt_rewrite(source: TaskSpec, rewritten_prompt: str) -> list[str]:
         problems.append(f"number {num!r} lost its unit {unit!r}")
     for word, num in sorted(_number_thresholds(source.user_prompt) - _number_thresholds(text, loose=True)):
         problems.append(f"threshold {word} {num} not kept")
-    src_clock_order = [c.lstrip("0") or "0" for c in _RE_CLOCK.findall(source.user_prompt)]
-    new_clock_order = [c.lstrip("0") or "0" for c in _RE_CLOCK.findall(text)]
+    src_clock_order = list(dict.fromkeys(c.lstrip("0") or "0" for c in _RE_CLOCK.findall(source.user_prompt)))
+    new_clock_order = list(dict.fromkeys(c.lstrip("0") or "0" for c in _RE_CLOCK.findall(text)))
     if set(src_clock_order) == set(new_clock_order) and src_clock_order != new_clock_order:
         problems.append("clock times reordered")
     new_numbers = set(_RE_NUMBER.findall(text))

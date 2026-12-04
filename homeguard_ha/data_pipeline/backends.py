@@ -208,8 +208,8 @@ class ImportParaphraser(_Metered):
         sha = request.get("request_sha")
         if sha:
             found = self._by_sha.get((task_id, str(sha)))
-            if found is None:
-                raise ValueError(f"{task_id}: no imported answer for request {sha}")
+            if not isinstance(found, dict):
+                raise ValueError(f"{task_id}: no imported answer object for request {sha}")
             self._record(self.family.model, 0, 0)
             return found
         with self._lock:

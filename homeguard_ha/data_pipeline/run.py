@@ -101,6 +101,12 @@ def build_family_plan(path: Path, mode: str, answers: Path | None = None, verdic
     for split, name in split_judge.items():
         if not families[name].is_judge:
             raise ValueError(f"judge for {split} must use a judge prompt (J1), not {families[name].prompt_id}")
+        para_backend = families[split_family[split]].backend
+        if families[name].backend == "import" and para_backend not in ("import", "mock"):
+            raise ValueError(
+                f"{split}: an imported judge can only rule on imported answers; its verdicts are keyed to rewrites "
+                f"that a live {para_backend} family would not reproduce"
+            )
     train_fam = families[split_family["train"]]
     for split in EVAL_SPLITS:
         ev = families[split_family[split]]
@@ -137,8 +143,18 @@ class _Cache:
         self._data: dict[str, dict[str, Any]] = {}
         if path is not None:
             for sibling in sorted(path.parent.glob("paraphrase_cache*.jsonl")):
-                for rec in read_records(sibling):
-                    self._data[rec["key"]] = rec["answer"]
+                self._load(sibling)
+
+    def _load(self, path: Path) -> None:
+        """Read a cache file; a line cut short by an interrupted run is skipped, since its call is simply redone."""
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            try:
+                rec = json.loads(line) if line.strip() else None
+            except json.JSONDecodeError:
+                logger.warning("%s:%d: skipping an unreadable cache line", path.name, n)
+                continue
+            if rec is not None:
+                self._data[rec["key"]] = rec["answer"]
 
     @staticmethod
     def key(family: FamilyConfig, request: dict[str, Any], attempt: int, feedback: list[str]) -> str:
@@ -193,7 +209,7 @@ def _judge_vetoes(
     try:
         verdict = cache.complete(judge, task.task_id, jreq, 0, [])
     except _CALL_ERRORS as exc:
-        reason = [f"judge unavailable: {str(exc)[:160]}"]
+        reason = [f"judge unavailable: {str(exc)[:_ERROR_CHARS]}"]
         return {k: reason for k, ok in (("prompt", outcome.prompt), ("trap", outcome.trap)) if ok}
     problems = [str(p) for p in verdict.get("problems") or []] or ["judged not equivalent"]
     vetoes: dict[str, list[str]] = {}
@@ -555,8 +571,10 @@ def cmd_merge(args: argparse.Namespace) -> None:
 def reject_shared_family(splits: dict[str, Any]) -> None:
     """Raise when a row of eval_locked or unseen was paraphrased by train's model family or prompt."""
 
-    def parts(tag: str) -> tuple[str, str]:
-        return tag.split("/", 1)[0], tag.rsplit(":", 1)[-1]
+    def parts(tag: str) -> tuple[str, str, str]:
+        label, rest = tag.split("/", 1)
+        model, prompt = rest.rsplit(":", 1)
+        return label, model, prompt
 
     train_tags = {t for t in splits.get("train", {}).get("paraphrasers", {}) if t != OFFLINE_TAG}
     for split in EVAL_SPLITS:
@@ -564,7 +582,7 @@ def reject_shared_family(splits: dict[str, Any]) -> None:
             if tag == OFFLINE_TAG:
                 continue
             for tr in train_tags:
-                if parts(tag)[0] == parts(tr)[0] or parts(tag)[1] == parts(tr)[1]:
+                if any(a == b for a, b in zip(parts(tag), parts(tr), strict=True)):
                     raise SystemExit(f"{split} row paraphrased by {tag!r} shares family or prompt with train's {tr!r}")
 
 
