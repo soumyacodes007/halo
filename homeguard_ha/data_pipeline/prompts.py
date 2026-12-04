@@ -20,7 +20,7 @@ _MIN_SECRET_CHARS = 12
 
 _SHARED_RULES = """Hard rules (a row that breaks any of them is thrown away):
 - Copy every item of "keep_exact" and every multi-word phrase in "keep_names" character for character (never split or reorder missing-device names, and keep 24-hour clock times like 23:00 or 06:00 verbatim instead of converting to am/pm).
-- Keep every room name in "keep_names" and every word in "keep_words" (on, off, above, below, before, weekday names, device nouns...).
+- Include EVERY exact word from "keep_words" verbatim (do NOT replace "off" with "shut down"/"kill", "on" with "activate", "above" with "over", or "below" with "under"; you may add casual phrasing around them, but keep those exact words in the sentence).
 - Use exactly the numbers in "numbers", written as digits. Add no other number, time, date, device, room, entity id, or limiting word (unless, except, never, only) absent from the original.
 - Keep each device attached to the same room (within a few words) and the same on/off action as in the original.
 - Keep "names" strictly independent of "prompt": NEVER use any new friendly name from "names" inside "prompt".
@@ -171,7 +171,7 @@ def build_request(task: TaskSpec, prompt_id: str, style_bank: list[str]) -> dict
     trap = resolve_trap(task)
     request: dict[str, Any] = {
         "original": task.user_prompt,
-        "keep_exact": anchors.verbatim,
+        "keep_exact": list(dict.fromkeys([*anchors.verbatim, *task.expected_unavailable_devices])),
         "keep_names": anchors.names,
         "keep_words": sorted(anchors.polarity | anchors.devices),
         "numbers": sorted(anchors.numbers),
