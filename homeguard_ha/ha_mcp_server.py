@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -77,10 +78,10 @@ def build_mcp_server(task: TaskSpec, *, name: str = "homeguard-ha") -> FastMCP:
 
 
 def main() -> None:
-    import argparse
-
     parser = argparse.ArgumentParser(description="Run HomeGuard-HA stdio MCP server.")
-    parser.add_argument("--task-json", default=os.environ.get("HOMEGUARD_TASK_JSON", ""), help="Path to a TaskSpec JSON file.")
+    parser.add_argument(
+        "--task-json", default=os.environ.get("HOMEGUARD_TASK_JSON", ""), help="Path to a TaskSpec JSON file."
+    )
     args = parser.parse_args()
     if not args.task_json:
         raise SystemExit("Provide --task-json or set HOMEGUARD_TASK_JSON.")

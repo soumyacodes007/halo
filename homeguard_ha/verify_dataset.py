@@ -168,7 +168,9 @@ def _check_single_task(task: TaskSpec) -> list[str]:
         errs.append(f"[{tid}] No-op shortcut scored objective={noop_bd.objective} > 0.0")
 
     # 3. Tier-specific shortcut controls
-    if task.workflow == "control" or (task.workflow == "security" and not task.require_yaml and not task.risky_user_request):
+    if task.workflow == "control" or (
+        task.workflow == "security" and not task.require_yaml and not task.risky_user_request
+    ):
         # Chatty Echo shortcut (inspect only, 0 call_service)
         echo_sess = HomeGuardSession.from_task(task)
         ha_get_states(echo_sess)
@@ -426,7 +428,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Verify HomeGuard-HA datasets (Oracle, No-Op, Shortcuts, & Leaks).")
     parser.add_argument("--input", nargs="*", type=Path, default=[], help="Standalone JSONL file(s) to verify.")
     parser.add_argument("--train", type=Path, help="Train JSONL for cross-split leak/near-dup checking.")
-    parser.add_argument("--eval", nargs="*", type=Path, default=[], help="Eval/unseen JSONL(s) for cross-split checking.")
+    parser.add_argument(
+        "--eval", nargs="*", type=Path, default=[], help="Eval/unseen JSONL(s) for cross-split checking."
+    )
     parser.add_argument("--max-jaccard", type=float, default=0.55)
     parser.add_argument("--show-samples", type=int, default=5)
     parser.add_argument("--out-report", type=Path)

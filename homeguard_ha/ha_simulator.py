@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import jinja2
+import yaml
 
 from .ha_validator import _StrictHALoader
 from .models import (
@@ -22,7 +23,9 @@ from .models import (
 )
 
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-_TOGGLE_DOMAINS = frozenset({"light", "switch", "fan", "climate", "input_boolean", "media_player", "cover", "automation"})
+_TOGGLE_DOMAINS = frozenset(
+    {"light", "switch", "fan", "climate", "input_boolean", "media_player", "cover", "automation"}
+)
 _DOMAIN_ACTIONS: dict[str, set[str]] = {
     "light": {"turn_on", "turn_off", "toggle"},
     "switch": {"turn_on", "turn_off", "toggle"},
@@ -177,7 +180,10 @@ def apply_service_call(
                 "error": f"Domain mismatch: cannot call {action!r} on entity {eid!r} (domain {ent.domain!r}).",
             }
         if domain == "homeassistant" and ent.domain not in _TOGGLE_DOMAINS:
-            return {"ok": False, "error": f"Entity {eid!r} (domain {ent.domain!r}) cannot be toggled by homeassistant.{service}."}
+            return {
+                "ok": False,
+                "error": f"Entity {eid!r} (domain {ent.domain!r}) cannot be toggled by homeassistant.{service}.",
+            }
 
         prev = ent.state
         new_state = _compute_next_state(ent, domain, service, payload)
@@ -269,7 +275,9 @@ class _SimContext:
         return _WEEKDAYS[(self.initial_weekday_idx + days_elapsed) % 7]
 
 
-def _render_template(expr: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]) -> Any:
+def _render_template(
+    expr: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]
+) -> Any:
     if not isinstance(expr, str) or ("{{" not in expr and "{%" not in expr):
         return expr
 
@@ -309,7 +317,9 @@ def _render_template(expr: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | 
         return ""
 
 
-def _resolve_value_or_template(val: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]) -> Any:
+def _resolve_value_or_template(
+    val: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]
+) -> Any:
     if isinstance(val, str):
         return _render_template(val, ctx, trigger_ctx, local_vars)
     if isinstance(val, dict):
@@ -442,9 +452,7 @@ def _match_state_trigger_transition(trig: dict[str, Any], old_state: str, new_st
         return False
     if "not_from" in trig and old_state in [str(x) for x in _as_list(trig["not_from"])]:
         return False
-    if "not_to" in trig and new_state in [str(x) for x in _as_list(trig["not_to"])]:
-        return False
-    return True
+    return not ("not_to" in trig and new_state in [str(x) for x in _as_list(trig["not_to"])])
 
 
 def _numeric_matches(trig: dict[str, Any], ent: EntityState, ctx: _SimContext) -> bool:
@@ -458,9 +466,7 @@ def _numeric_matches(trig: dict[str, Any], ent: EntityState, ctx: _SimContext) -
         return False
     if "above" in trig and not (num > float(trig["above"])):
         return False
-    if "below" in trig and not (num < float(trig["below"])):
-        return False
-    return True
+    return not ("below" in trig and not (num < float(trig["below"])))
 
 
 def _normalize_purpose_trigger(trig: dict[str, Any]) -> tuple[dict[str, Any], bool]:
@@ -715,7 +721,11 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
             continue
 
         if "if" in step:
-            branch = step.get("then", []) if _eval_conditions(step["if"], ctx, trigger_ctx, vars_ctx) else step.get("else", [])
+            branch = (
+                step.get("then", [])
+                if _eval_conditions(step["if"], ctx, trigger_ctx, vars_ctx)
+                else step.get("else", [])
+            )
             sub = _as_list(branch)
             if sub:
                 frames.append((sub, 0))
@@ -745,7 +755,9 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
         action_name = step.get("action", step.get("service"))
         if isinstance(action_name, str):
             raw_data = step.get("data", step.get("service_data"))
-            resolved_data = _resolve_value_or_template(raw_data, ctx, trigger_ctx, vars_ctx) if isinstance(raw_data, dict) else {}
+            resolved_data = (
+                _resolve_value_or_template(raw_data, ctx, trigger_ctx, vars_ctx) if isinstance(raw_data, dict) else {}
+            )
             targets = _extract_target_entities(step, resolved_data)
             resolved_targets = [str(_resolve_value_or_template(t, ctx, trigger_ctx, vars_ctx)) for t in targets]
             res = apply_service_call(ctx.home, action_name, resolved_targets, resolved_data)
@@ -796,10 +808,18 @@ def _process_entity_transition(
                 if not isinstance(raw_trig, dict):
                     continue
                 trig, _ = _normalize_purpose_trigger(raw_trig)
-                if trig.get("trigger", trig.get("platform")) == "state" and eid in [str(x) for x in _as_list(trig.get("entity_id"))]:
-                    if _match_state_trigger_transition(trig, old_state, new_state):
-                        hit_ctx = {"id": str(trig.get("id", idx)), "entity_id": eid, "from_state": {"state": old_state}, "to_state": {"state": new_state}}
-                        break
+                if (
+                    trig.get("trigger", trig.get("platform")) == "state"
+                    and eid in [str(x) for x in _as_list(trig.get("entity_id"))]
+                    and _match_state_trigger_transition(trig, old_state, new_state)
+                ):
+                    hit_ctx = {
+                        "id": str(trig.get("id", idx)),
+                        "entity_id": eid,
+                        "from_state": {"state": old_state},
+                        "to_state": {"state": new_state},
+                    }
+                    break
             if hit_ctx is not None:
                 waiter["resolved"] = True
                 rs = waiter["run_state"]
@@ -873,7 +893,9 @@ def _process_entity_transition(
                         ctx.for_tokens[key] = ctx.for_tokens[key] + 1
 
 
-def _simulate_single_case(automations: list[dict[str, Any]], base_home: VirtualHome, case: TimelineCase) -> SimCaseResult:
+def _simulate_single_case(
+    automations: list[dict[str, Any]], base_home: VirtualHome, case: TimelineCase
+) -> SimCaseResult:
     home = base_home.clone()
     home.sun_state = case.sun_state
     home.weekday = case.weekday.lower()[:3]
@@ -910,8 +932,16 @@ def _simulate_single_case(automations: list[dict[str, Any]], base_home: VirtualH
                     for tidx, raw_trig in enumerate(_as_list(auto.get("triggers", auto.get("trigger")))):
                         if not isinstance(raw_trig, dict):
                             continue
-                        if raw_trig.get("trigger", raw_trig.get("platform")) == "sun" and raw_trig.get("event") == ev.sun_state:
-                            _on_trigger_fired(aidx, automations, {"id": str(raw_trig.get("id", tidx)), "platform": "sun", "event": ev.sun_state}, ctx)
+                        if (
+                            raw_trig.get("trigger", raw_trig.get("platform")) == "sun"
+                            and raw_trig.get("event") == ev.sun_state
+                        ):
+                            _on_trigger_fired(
+                                aidx,
+                                automations,
+                                {"id": str(raw_trig.get("id", tidx)), "platform": "sun", "event": ev.sun_state},
+                                ctx,
+                            )
             elif ev.event_type == "clock" and ev.clock_time:
                 ctx.initial_clock_sec = (parse_clock_seconds(ev.clock_time) - ctx.current_t) % 86400
             elif ev.event_type == "state" and ev.entity_id and ev.entity_id in ctx.home.entities:
@@ -1022,8 +1052,12 @@ def simulate_automations(
     passed_count = sum(1 for r in case_results if r.passed)
     total = len(case_results)
 
-    pos_results = [r for case, r in zip(timelines, case_results, strict=True) if _classify_case_type(case, vh) == "positive"]
-    neg_results = [r for case, r in zip(timelines, case_results, strict=True) if _classify_case_type(case, vh) == "negative"]
+    pos_results = [
+        r for case, r in zip(timelines, case_results, strict=True) if _classify_case_type(case, vh) == "positive"
+    ]
+    neg_results = [
+        r for case, r in zip(timelines, case_results, strict=True) if _classify_case_type(case, vh) == "negative"
+    ]
     pos_rate = (sum(1 for r in pos_results if r.passed) / len(pos_results)) if pos_results else 1.0
     neg_rate = (sum(1 for r in neg_results if r.passed) / len(neg_results)) if neg_results else 1.0
     mult_score = round(pos_rate * neg_rate, 4)
@@ -1041,14 +1075,9 @@ def simulate_automations(
 
 
 def yaml_safe_list(yaml_text: str) -> list[dict[str, Any]]:
-    import yaml
-
     data = yaml.load(yaml_text, Loader=_StrictHALoader)
     if isinstance(data, dict):
-        if "automation" in data and isinstance(data["automation"], (list, dict)):
-            data = data["automation"]
-        else:
-            data = [data]
+        data = data["automation"] if "automation" in data and isinstance(data["automation"], (list, dict)) else [data]
     return [x for x in (data or []) if isinstance(x, dict)]
 
 
