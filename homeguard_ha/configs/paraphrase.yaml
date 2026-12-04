@@ -1,0 +1,25 @@
+# Paraphraser families for homeguard_ha.data_pipeline. Train and eval must use different families and prompts.
+# Keys are read from the named env vars (put them in env.sh, never in this file).
+families:
+  A:
+    label: mistral
+    backend: openai_compat
+    base_url: https://api.mistral.ai/v1
+    model: mistral-large-latest
+    api_key_env: MISTRAL_API_KEY
+    prompt_id: P1
+    temperature: 0.9
+  B:
+    label: google
+    backend: openai_compat
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemini-2.5-pro
+    api_key_env: OPENROUTER_API_KEY
+    prompt_id: P2
+    temperature: 0.8
+# dev_probe goes with train's family: tuning on eval-worded rows would leak eval.
+split_family:
+  train: A
+  dev_probe: A
+  eval_locked: B
+  unseen: B
