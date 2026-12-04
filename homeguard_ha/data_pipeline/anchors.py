@@ -230,17 +230,18 @@ def _room_actions(text: str, labels: list[str]) -> dict[str, set[str]]:
 def _room_device_pairs(text: str, labels: list[str], *, loose: bool = False) -> set[tuple[str, str]]:
     """(room label, device noun) pairs: the nearest device noun after each label, else the nearest before it.
 
-    `loose` pairs a label with every device noun within the window on either side.
+    `loose` pairs a label with every device noun within a wider window on either side.
     """
     words = _tokens(text)
     pairs: set[tuple[str, str]] = set()
+    win = 6 if loose else _PAIR_WINDOW
     for label in labels:
         lw = label.lower().split()
         for i in range(len(words) - len(lw) + 1):
             if words[i : i + len(lw)] != lw:
                 continue
-            after = words[i + len(lw) : i + len(lw) + _PAIR_WINDOW]
-            before = list(reversed(words[max(0, i - _PAIR_WINDOW) : i]))
+            after = words[i + len(lw) : i + len(lw) + win]
+            before = list(reversed(words[max(0, i - win) : i]))
             if loose:
                 pairs.update((label, w) for w in [*after, *before] if w in DEVICE_NOUNS)
                 continue
@@ -387,7 +388,13 @@ def check_prompt_rewrite(source: TaskSpec, rewritten_prompt: str) -> list[str]:
     lowered = text.lower()
     for ent in source.home.entities.values():
         name = ent.friendly_name.strip()
-        if name and name.lower() in lowered and name.lower() not in src_lower and " " in name:
+        if (
+            name
+            and name.lower() in lowered
+            and name.lower() not in src_lower
+            and " " in name
+            and (source.requires_user_interaction or len(name.split()) >= 3 or not (set(_tokens(name)) <= src_words))
+        ):
             problems.append(f"introduced full device name {name!r} absent from source")
     for case in [*source.hidden_timelines, *source.public_timelines]:
         if case.name in text:
