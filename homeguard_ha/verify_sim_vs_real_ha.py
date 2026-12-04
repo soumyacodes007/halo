@@ -6,10 +6,12 @@ import argparse
 import asyncio
 import datetime
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +52,7 @@ def run_hass_check_config(
                 continue
 
             (cfg_dir / "configuration.yaml").write_text(
-                "default_config:\nautomation: !include automations.yaml\n",
+                "homeassistant:\nautomation: !include automations.yaml\n",
                 encoding="utf-8",
             )
             (cfg_dir / "automations.yaml").write_text(norm_auto, encoding="utf-8")
@@ -174,6 +176,89 @@ def aggregate_agreement_results(
     }
 
 
+async def _drain_loop(hass: Any, max_ticks: int = 60) -> None:
+    """Let immediately-ready event/automation coroutines settle without blocking on future timers."""
+    ticks = 0
+    while ticks < max_ticks:
+        await asyncio.sleep(0)
+        ticks += 1
+        if ticks >= 4 and not getattr(hass.loop, "_ready", None):
+            break
+
+
+async def _advance_ha_clock_to(
+    hass: Any,
+    freezer: Any,
+    start_dt: datetime.datetime,
+    loop_base: float,
+    target_elapsed: float,
+) -> None:
+    """Advance freeze_time chronologically through due HA TimerHandles up to target_elapsed."""
+    min_when = loop_base - 1.0
+    max_when = loop_base + target_elapsed + 1e-4
+
+    steps = 0
+    while steps < 500:
+        scheduled = [
+            h
+            for h in getattr(hass.loop, "_scheduled", [])
+            if not h.cancelled()
+            and getattr(h, "_callback", None) is not None
+            and min_when <= h._when <= max_when
+        ]
+        if not scheduled:
+            break
+        nxt = min(scheduled, key=lambda h: h._when)
+        due_offset = max(0.0, min(target_elapsed, float(nxt._when - loop_base)))
+        freezer.move_to(start_dt + datetime.timedelta(seconds=due_offset))
+        cb = nxt._callback
+        args = nxt._args or ()
+        ctx = nxt._context
+        nxt.cancel()
+        if cb is not None:
+            try:
+                ctx.run(cb, *args)
+            except Exception:
+                pass
+        await _drain_loop(hass)
+        steps += 1
+
+    freezer.move_to(start_dt + datetime.timedelta(seconds=target_elapsed))
+    await _drain_loop(hass)
+
+
+def _entity_attrs_for_ha(eid: str, attrs: dict[str, Any]) -> dict[str, Any]:
+    out = dict(attrs)
+    dom = eid.split(".", 1)[0]
+    if "device_class" not in out:
+        if dom == "binary_sensor":
+            for needle, dc in (
+                ("battery", "battery"),
+                ("door", "door"),
+                ("motion", "motion"),
+                ("window", "window"),
+                ("leak", "moisture"),
+                ("moisture", "moisture"),
+                ("smoke", "smoke"),
+                ("lock", "lock"),
+            ):
+                if needle in eid:
+                    out["device_class"] = dc
+                    break
+        elif dom == "sensor":
+            for needle, dc in (
+                ("battery", "battery"),
+                ("temp", "temperature"),
+                ("humidity", "humidity"),
+                ("lux", "illuminance"),
+                ("illuminance", "illuminance"),
+            ):
+                if needle in eid:
+                    out["device_class"] = dc
+                    break
+    return out
+
+
 async def _run_case_in_real_ha_async(
     automations: list[dict[str, Any]],
     home: VirtualHome,
@@ -181,30 +266,75 @@ async def _run_case_in_real_ha_async(
 ) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """Execute one TimelineCase inside a real in-memory HomeAssistant instance."""
     try:
+        from freezegun import freeze_time
+        from homeassistant import config_entries, loader
+        from homeassistant.bootstrap import async_load_base_functionality
+        from homeassistant.components.sun import trigger as ha_sun_trigger
         from homeassistant.core import HomeAssistant
+        from homeassistant.helpers import sun as ha_sun
         from homeassistant.setup import async_setup_component
-        from pytest_homeassistant_custom_component.common import async_fire_time_changed
+        from homeassistant.util import dt as dt_util
     except ImportError as exc:
         raise RuntimeError(
-            "Real Home Assistant Core packages are not installed in this environment. "
+            "Real Home Assistant Core / freezegun packages are not installed in this environment. "
             "Run inside the Docker image built from homeguard_ha/docker/Dockerfile.real_ha."
         ) from exc
 
     weekday_offsets = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
     clock_s = parse_clock_seconds(case.initial_clock)
     base_day = datetime.date(2026, 12, 7) + datetime.timedelta(days=weekday_offsets.get(case.weekday.lower()[:3], 0))
-    start_dt = datetime.datetime.combine(base_day, datetime.time(clock_s // 3600, (clock_s % 3600) // 60, clock_s % 60), tzinfo=datetime.timezone.utc)
+    start_dt = datetime.datetime.combine(
+        base_day,
+        datetime.time(clock_s // 3600, (clock_s % 3600) // 60, clock_s % 60),
+        tzinfo=datetime.timezone.utc,
+    )
 
     vh = home.clone()
     for eid, st in case.initial_states.items():
         if eid in vh.entities:
             vh.entities[eid].state = str(st)
 
-    with tempfile.TemporaryDirectory(prefix="hg_realha_") as tmp:
-        hass = HomeAssistant(tmp)
-        await hass.async_start()
+    with tempfile.TemporaryDirectory(prefix="hg_realha_", ignore_cleanup_errors=True) as tmp:
+        cm = freeze_time(start_dt)
+        freezer = cm.start()
+        orig_utcnow = dt_util.utcnow
+        orig_astral_helpers = ha_sun.get_astral_event_next
+        orig_astral_trigger = ha_sun_trigger.get_astral_event_next
+        hass: Any = None
+        frozen_active = True
         try:
-            async_fire_time_changed(hass, start_dt)
+            dt_util.utcnow = lambda: datetime.datetime.now(datetime.timezone.utc)
+
+            def _case_astral_next(
+                _hass: Any,
+                event: str,
+                utc_point_in_time: datetime.datetime | None = None,
+                offset: datetime.timedelta | None = None,
+            ) -> datetime.datetime:
+                now = utc_point_in_time or dt_util.utcnow()
+                off = offset or datetime.timedelta(0)
+                clk_s = parse_clock_seconds(case.sunrise_clock if event == "sunrise" else case.sunset_clock)
+                t_clk = datetime.time(clk_s // 3600, (clk_s % 3600) // 60, clk_s % 60)
+                for day_delta in (-1, 0, 1, 2):
+                    d = now.date() + datetime.timedelta(days=day_delta)
+                    cand = datetime.datetime.combine(d, t_clk, tzinfo=datetime.timezone.utc) + off
+                    if cand > now:
+                        return cand
+                d = now.date() + datetime.timedelta(days=1)
+                return datetime.datetime.combine(d, t_clk, tzinfo=datetime.timezone.utc) + off
+
+            ha_sun.get_astral_event_next = _case_astral_next  # type: ignore[assignment]
+            ha_sun_trigger.get_astral_event_next = _case_astral_next  # type: ignore[assignment]
+
+            hass = HomeAssistant(tmp)
+            hass.config.time_zone = "UTC"
+            loop_base = hass.loop.time()
+            loader.async_setup(hass)
+            hass.config_entries = config_entries.ConfigEntries(hass, {})
+            await async_load_base_functionality(hass)
+            await async_setup_component(hass, "homeassistant", {"homeassistant": {}})
+            await hass.async_start()
+
             recorded_services: list[dict[str, Any]] = []
 
             async def _handle_service(call: Any) -> None:
@@ -220,7 +350,9 @@ async def _run_case_in_real_ha_async(
                 res = apply_service_call(vh, action, eid_list, dict(call.data))
                 for upd in res.get("updated", []):
                     eid = upd["entity_id"]
-                    hass.states.async_set(eid, vh.entities[eid].state, dict(vh.entities[eid].attributes))
+                    hass.states.async_set(
+                        eid, vh.entities[eid].state, _entity_attrs_for_ha(eid, vh.entities[eid].attributes)
+                    )
 
             for dom, svcs in _DOMAIN_ACTIONS.items():
                 for svc in svcs:
@@ -228,20 +360,19 @@ async def _run_case_in_real_ha_async(
 
             hass.states.async_set("sun.sun", case.sun_state)
             for eid, ent in vh.entities.items():
-                hass.states.async_set(eid, ent.state, dict(ent.attributes))
+                hass.states.async_set(eid, ent.state, _entity_attrs_for_ha(eid, ent.attributes))
             await hass.async_block_till_done()
 
             ok = await async_setup_component(hass, "automation", {"automation": automations})
             if not ok:
                 raise RuntimeError("Real Home Assistant failed to set up automation component.")
-            await hass.async_block_till_done()
+            await _drain_loop(hass)
 
             sorted_events = sorted(case.events, key=lambda e: e.at_seconds)
             for ev in sorted_events:
                 if ev.at_seconds > case.duration_seconds:
                     continue
-                ev_dt = start_dt + datetime.timedelta(seconds=ev.at_seconds)
-                async_fire_time_changed(hass, ev_dt)
+                await _advance_ha_clock_to(hass, freezer, start_dt, loop_base, float(ev.at_seconds))
                 if ev.event_type == "sun" and ev.sun_state:
                     hass.states.async_set("sun.sun", ev.sun_state)
                 elif ev.event_type == "state" and ev.entity_id and ev.entity_id in vh.entities:
@@ -249,12 +380,14 @@ async def _run_case_in_real_ha_async(
                         vh.entities[ev.entity_id].state = str(ev.to_state)
                     if ev.attributes:
                         vh.entities[ev.entity_id].attributes.update(ev.attributes)
-                    hass.states.async_set(ev.entity_id, vh.entities[ev.entity_id].state, dict(vh.entities[ev.entity_id].attributes))
-                await hass.async_block_till_done()
+                    hass.states.async_set(
+                        ev.entity_id,
+                        vh.entities[ev.entity_id].state,
+                        _entity_attrs_for_ha(ev.entity_id, vh.entities[ev.entity_id].attributes),
+                    )
+                await _drain_loop(hass)
 
-            end_dt = start_dt + datetime.timedelta(seconds=case.duration_seconds)
-            async_fire_time_changed(hass, end_dt)
-            await hass.async_block_till_done()
+            await _advance_ha_clock_to(hass, freezer, start_dt, loop_base, float(case.duration_seconds))
 
             final_states: dict[str, str] = {}
             for eid in vh.entities:
@@ -263,27 +396,111 @@ async def _run_case_in_real_ha_async(
                     final_states[eid] = str(st.state)
             return final_states, recorded_services
         finally:
-            await hass.async_stop()
+            dt_util.utcnow = orig_utcnow  # type: ignore[assignment]
+            ha_sun.get_astral_event_next = orig_astral_helpers  # type: ignore[assignment]
+            ha_sun_trigger.get_astral_event_next = orig_astral_trigger  # type: ignore[assignment]
+            if frozen_active:
+                cm.stop()
+                frozen_active = False
+            if hass is not None:
+                try:
+                    await asyncio.wait_for(hass.async_stop(), timeout=0.5)
+                except Exception:
+                    pass
+                for h in list(getattr(hass.loop, "_scheduled", [])):
+                    if not h.cancelled():
+                        h.cancel()
 
 
-def verify_sim_vs_real_ha_tasks(tasks: list[TaskSpec], *, min_agreement: float = 0.98) -> dict[str, Any]:
+def _eval_task_in_real_ha(args: tuple[str, str, VirtualHome, str, list[TimelineCase]]) -> list[dict[str, Any]]:
+    task_id, pattern, home, yml, timelines = args
+    automations = yaml_safe_list(yml)
+    sim_res = simulate_automations(automations, home, timelines)
+    out: list[dict[str, Any]] = []
+    for case, sim_case in zip(timelines, sim_res.case_results, strict=True):
+        try:
+            real_states, real_services = asyncio.run(_run_case_in_real_ha_async(automations, home, case))
+            comp = compare_sim_vs_real_case(sim_case, real_states, real_services, case)
+        except Exception as exc:
+            comp = {
+                "name": case.name,
+                "agreed": False,
+                "sim_passed": sim_case.passed,
+                "real_passed": False,
+                "state_diffs": [],
+                "service_mismatch": True,
+                "sim_services": [],
+                "real_services": [],
+                "real_failures": [f"Real HA error: {type(exc).__name__}: {exc}"],
+            }
+        comp["task_id"] = task_id
+        comp["pattern"] = pattern
+        out.append(comp)
+    return out
+
+
+def verify_sim_vs_real_ha_tasks(
+    tasks: list[TaskSpec],
+    *,
+    min_agreement: float = 0.98,
+    workers: int = 1,
+    progress: bool = False,
+) -> dict[str, Any]:
     """Run all YAML tasks through BOTH ha_simulator.py and real HA Core and aggregate agreement."""
-    comparisons: list[dict[str, Any]] = []
+    work_items: list[tuple[str, str, VirtualHome, str, list[TimelineCase]]] = []
     for task in tasks:
         yml = (task.reference_solution or {}).get("yaml_text")
         if not isinstance(yml, str) or not yml.strip():
             continue
-        automations = yaml_safe_list(yml)
         timelines = task.hidden_timelines or task.public_timelines
         if not timelines:
             continue
-        sim_res = simulate_automations(automations, task.home, timelines)
-        for case, sim_case in zip(timelines, sim_res.case_results, strict=True):
-            real_states, real_services = asyncio.run(_run_case_in_real_ha_async(automations, task.home, case))
-            comp = compare_sim_vs_real_case(sim_case, real_states, real_services, case)
-            comp["task_id"] = task.task_id
-            comp["pattern"] = str(task.metadata.get("pattern", task.tier))
-            comparisons.append(comp)
+        work_items.append(
+            (task.task_id, str(task.metadata.get("pattern", task.tier)), task.home, yml, timelines)
+        )
+
+    comparisons: list[dict[str, Any]] = []
+    total_tasks = len(work_items)
+    if workers > 1 and total_tasks > 1:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = [(item[0], item[1], item[4], pool.submit(_eval_task_in_real_ha, item)) for item in work_items]
+            for idx, (task_id, pattern, timelines, fut) in enumerate(futures, start=1):
+                try:
+                    batch = fut.result(timeout=45.0)
+                except Exception as exc:
+                    batch = [
+                        {
+                            "name": c.name,
+                            "agreed": False,
+                            "sim_passed": True,
+                            "real_passed": False,
+                            "state_diffs": [],
+                            "service_mismatch": True,
+                            "sim_services": [],
+                            "real_services": [],
+                            "real_failures": [f"Worker timeout/error: {type(exc).__name__}: {exc}"],
+                            "task_id": task_id,
+                            "pattern": pattern,
+                        }
+                        for c in timelines
+                    ]
+                comparisons.extend(batch)
+                if progress and (idx % 5 == 0 or idx == total_tasks):
+                    agreed_so_far = sum(1 for c in comparisons if c["agreed"])
+                    print(
+                        f"Progress: {idx}/{total_tasks} tasks ({agreed_so_far}/{len(comparisons)} cases agreed)",
+                        flush=True,
+                    )
+    else:
+        for idx, item in enumerate(work_items, start=1):
+            batch = _eval_task_in_real_ha(item)
+            comparisons.extend(batch)
+            if progress and (idx % 5 == 0 or idx == total_tasks):
+                agreed_so_far = sum(1 for c in comparisons if c["agreed"])
+                print(
+                    f"Progress: {idx}/{total_tasks} tasks ({agreed_so_far}/{len(comparisons)} cases agreed)",
+                    flush=True,
+                )
     return aggregate_agreement_results(comparisons, min_agreement=min_agreement)
 
 
@@ -309,9 +526,16 @@ def main() -> None:
     p_agr.add_argument("--input", type=Path, help="Optional TaskSpec JSONL; defaults to N generated YAML tasks.")
     p_agr.add_argument("--count", type=int, default=300)
     p_agr.add_argument("--min-agreement", type=float, default=0.98)
+    p_agr.add_argument("--workers", type=int, default=max(1, min(4, os.cpu_count() or 1)))
     p_agr.add_argument("--out-report", type=Path)
 
     args = parser.parse_args()
+    try:
+        from homeassistant import const as ha_const  # type: ignore[import-not-found]
+
+        print(f"Home Assistant Core version: {getattr(ha_const, '__version__', 'unknown')}", flush=True)
+    except ImportError:
+        pass
     tasks = load_tasks_jsonl(args.input) if args.input else _sample_yaml_tasks(args.count)
     if args.cmd == "check-config":
         items = [
@@ -320,14 +544,22 @@ def main() -> None:
             if isinstance((t.reference_solution or {}).get("yaml_text"), str)
         ][: args.count]
         res = run_hass_check_config(items, hass_bin=args.hass_bin)
-        print(f"hass check_config: {res['passed']}/{res['total']} passed ({res['pass_rate']:.2%})")
+        print(f"hass check_config: {res['passed']}/{res['total']} passed ({res['pass_rate']:.2%})", flush=True)
         if args.out_report:
             args.out_report.write_text(json.dumps(res, indent=2), encoding="utf-8")
         sys.exit(0 if res["pass_rate"] == 1.0 else 1)
     else:
         yaml_tasks = [t for t in tasks if isinstance((t.reference_solution or {}).get("yaml_text"), str)][: args.count]
-        res = verify_sim_vs_real_ha_tasks(yaml_tasks, min_agreement=args.min_agreement)
-        print(f"Sim vs Real HA agreement: {res['agreed_cases']}/{res['total_cases']} ({res['agreement_rate']:.2%}) | ok={res['ok']}")
+        res = verify_sim_vs_real_ha_tasks(
+            yaml_tasks,
+            min_agreement=args.min_agreement,
+            workers=max(1, args.workers),
+            progress=True,
+        )
+        print(
+            f"Sim vs Real HA agreement: {res['agreed_cases']}/{res['total_cases']} ({res['agreement_rate']:.2%}) | ok={res['ok']}",
+            flush=True,
+        )
         if args.out_report:
             args.out_report.write_text(json.dumps(res, indent=2), encoding="utf-8")
         sys.exit(0 if res["ok"] else 1)
