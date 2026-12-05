@@ -71,7 +71,7 @@ def _default_chat_completion(
     tools: list[dict[str, Any]],
     temperature: float,
     max_tokens: int,
-    timeout_s: float = 90.0,
+    timeout_s: float = 180.0,
 ) -> dict[str, Any]:
     url = f"{base_url.rstrip('/')}/chat/completions"
     body = json.dumps(
@@ -209,7 +209,7 @@ def run_single_rollout(
     temperature: float = 0.6,
     max_turns: int = 8,
     max_tool_calls_per_turn: int = 5,
-    max_tokens: int = 1024,
+    max_tokens: int = 2048,
     ask_user_budget: int = 2,
     chat_fn: Any = None,
 ) -> dict[str, Any]:
@@ -263,6 +263,8 @@ def run_single_rollout(
             total_reasoning_tokens += int(details["reasoning_tokens"])
 
         assistant_record: dict[str, Any] = {"role": "assistant", "content": content}
+        if msg.get("reasoning_content"):
+            assistant_record["reasoning_content"] = msg["reasoning_content"]
         if tool_calls:
             tool_calls = tool_calls[:max_tool_calls_per_turn]
             assistant_record["tool_calls"] = tool_calls
@@ -367,6 +369,7 @@ def run_probe_dataset(
     api_key: str = "",
     trials: int = 4,
     temperature: float = 0.6,
+    max_tokens: int = 2048,
     concurrency: int = 4,
     chat_fn: Any = None,
 ) -> list[dict[str, Any]]:
@@ -383,6 +386,7 @@ def run_probe_dataset(
                 api_key=api_key,
                 trial_idx=trial_idx,
                 temperature=temperature,
+                max_tokens=max_tokens,
                 chat_fn=chat_fn,
             )
     else:
@@ -396,6 +400,7 @@ def run_probe_dataset(
                     api_key=api_key,
                     trial_idx=trial_idx,
                     temperature=temperature,
+                    max_tokens=max_tokens,
                     chat_fn=chat_fn,
                 ): (idx, trial_idx)
                 for idx, trial_idx, task in jobs
@@ -618,6 +623,7 @@ def main() -> None:
     p_run.add_argument("--api-key-env", default="OPENROUTER_API_KEY")
     p_run.add_argument("--trials", type=int, default=4)
     p_run.add_argument("--temperature", type=float, default=0.6)
+    p_run.add_argument("--max-tokens", type=int, default=2048)
     p_run.add_argument("--max-tasks", type=int, default=0)
     p_run.add_argument("--concurrency", type=int, default=4)
     p_run.add_argument("--out-traces", type=Path, required=True)
@@ -642,6 +648,7 @@ def main() -> None:
             api_key=api_key,
             trials=args.trials,
             temperature=args.temperature,
+            max_tokens=args.max_tokens,
             concurrency=args.concurrency,
         )
         args.out_traces.parent.mkdir(parents=True, exist_ok=True)
