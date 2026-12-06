@@ -29,6 +29,8 @@ from .ha_simulator import (
 from .models import SimCaseResult, TaskSpec, TimelineCase, VirtualHome
 from .verify_dataset import load_tasks_jsonl
 
+_SUN_CONDITION_MODULES = ("homeassistant.components.sun.condition", "homeassistant.helpers.condition")
+
 
 def _normalize_automations_yaml(yaml_text: str) -> str:
     data = yaml.safe_load(yaml_text)
@@ -322,6 +324,7 @@ async def _run_case_in_real_ha_async(
         orig_utcnow = dt_util.utcnow
         orig_astral_helpers = ha_sun.get_astral_event_next
         orig_astral_trigger = ha_sun_trigger.get_astral_event_next
+        orig_astral_dates: list[tuple[Any, Any]] = []
         hass: Any = None
         frozen_active = True
         try:
@@ -345,8 +348,26 @@ async def _run_case_in_real_ha_async(
                 d = now.date() + datetime.timedelta(days=1)
                 return datetime.datetime.combine(d, t_clk, tzinfo=datetime.UTC) + off
 
+            def _case_astral_date(_hass: Any, event: str, date: Any = None) -> datetime.datetime:
+                day = date if isinstance(date, datetime.date) else dt_util.utcnow().date()
+                clk_s = parse_clock_seconds(case.sunrise_clock if event == "sunrise" else case.sunset_clock)
+                t_clk = datetime.time(clk_s // 3600, (clk_s % 3600) // 60, clk_s % 60)
+                return datetime.datetime.combine(day, t_clk, tzinfo=datetime.UTC)
+
             ha_sun.get_astral_event_next = _case_astral_next  # type: ignore[assignment]
             ha_sun_trigger.get_astral_event_next = _case_astral_next  # type: ignore[assignment]
+            # The sun condition reads today's events through get_astral_event_date, bound at import.
+            astral_date_owners = [
+                ha_sun,
+                *(
+                    sys.modules[m]
+                    for m in _SUN_CONDITION_MODULES
+                    if hasattr(sys.modules.get(m), "get_astral_event_date")
+                ),
+            ]
+            orig_astral_dates.extend((mod, mod.get_astral_event_date) for mod in astral_date_owners)
+            for mod in astral_date_owners:
+                mod.get_astral_event_date = _case_astral_date
 
             hass = HomeAssistant(tmp)
             hass.config.time_zone = "UTC"
@@ -419,6 +440,8 @@ async def _run_case_in_real_ha_async(
             return final_states, recorded_services
         finally:
             dt_util.utcnow = orig_utcnow  # type: ignore[assignment]
+            for mod, orig in orig_astral_dates:
+                mod.get_astral_event_date = orig
             ha_sun.get_astral_event_next = orig_astral_helpers  # type: ignore[assignment]
             ha_sun_trigger.get_astral_event_next = orig_astral_trigger  # type: ignore[assignment]
             if frozen_active:

@@ -9,13 +9,19 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from homeguard_ha import probe_roi
 from homeguard_ha.gen_ha_dataset import generate_task
 from homeguard_ha.models import SimCaseResult, TimelineCase
 from homeguard_ha.probe_roi import (
     analyze_probe_traces,
+    build_failure_report,
     build_openai_tools,
     load_traces_jsonl,
     run_probe_dataset,
+    run_single_rollout,
+    sample_tasks_per_pattern,
 )
 from homeguard_ha.verify_sim_vs_real_ha import (
     aggregate_agreement_results,
@@ -24,7 +30,7 @@ from homeguard_ha.verify_sim_vs_real_ha import (
 )
 
 
-def test_build_openai_tools_covers_all_7_tools() -> None:
+def test_build_openai_tools_covers_all_8_tools() -> None:
     tools = build_openai_tools()
     names = {t["function"]["name"] for t in tools}
     assert names == {
@@ -33,6 +39,7 @@ def test_build_openai_tools_covers_all_7_tools() -> None:
         "ha_call_service",
         "ha_validate_yaml",
         "ha_simulate_yaml",
+        "ha_render_template",
         "ha_ask_user",
         "ha_submit_result",
     }
@@ -244,3 +251,106 @@ def test_verify_sim_vs_real_ha_helpers_and_mocked_check_config(tmp_path: Path) -
     assert res["passed"] == 1
     assert res["pass_rate"] == 0.5
     assert res["failures"][0]["task_id"] == "bad_1"
+
+
+def _scripted_chat(replies: list[dict[str, Any]], seen: list[dict[str, Any]]) -> Any:
+    """A chat_fn that returns `replies` in order and records every request it receives."""
+
+    def chat(**kwargs: Any) -> dict[str, Any]:
+        seen.append(kwargs)
+        return replies[len(seen) - 1]
+
+    return chat
+
+
+def _reply(content: str = "", tool_calls: list[dict[str, Any]] | None = None, finish: str = "stop") -> dict[str, Any]:
+    msg: dict[str, Any] = {"role": "assistant", "content": content, "reasoning_content": "thinking about the home"}
+    if tool_calls:
+        msg["tool_calls"] = tool_calls
+    return {"choices": [{"message": msg, "finish_reason": finish}], "usage": {"completion_tokens": 50}}
+
+
+def _call(name: str, args: dict[str, Any], cid: str) -> dict[str, Any]:
+    return {"id": cid, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def test_rollout_sends_reasoning_effort_and_tags_a_cut_off_turn() -> None:
+    task = generate_task("ctrl_multi_room", "dev_probe", 6100)
+    seen: list[dict[str, Any]] = []
+    chat = _scripted_chat(
+        [
+            _reply(tool_calls=[_call("ha_get_states", {}, "a"), _call("ha_get_config", {}, "b")]),
+            _reply(content="Let me now think about which", finish="length"),
+        ],
+        seen,
+    )
+    tr = run_single_rollout(task, model="m", base_url="", api_key="", reasoning_effort="low", chat_fn=chat)
+
+    assert [req["extra_body"] for req in seen] == [{"chat_template_kwargs": {"reasoning_effort": "low"}}] * 2
+    assert tr["run_label"] == "m@low" and tr["reasoning_effort"] == "low"
+    assert tr["failure_mode"] == "output_cut_off"
+    assert [t["finish_reason"] for t in tr["turns"]] == ["stop", "length"]
+    assert tr["length_cut_turns"] == 1 and tr["calls_per_turn"] == 1.0
+    tool_names = [m.get("name") for m in tr["transcript"] if m["role"] == "tool"]
+    assert tool_names == ["ha_get_states", "ha_get_config"]
+    assert tr["transcript"][1]["reasoning_content"] == "thinking about the home"
+
+
+def test_rollout_tags_a_tool_call_left_in_the_text() -> None:
+    task = generate_task("ctrl_multi_room", "dev_probe", 6101)
+    chat = _scripted_chat([_reply(content="<|start|>assistant to=ha_get_states<|message|>{}")], [])
+    tr = run_single_rollout(task, model="m", base_url="", api_key="", chat_fn=chat)
+    assert tr["failure_mode"] == "unparsed_tool_call" and tr["unparsed_tool_call_turns"] == 1
+    assert tr["run_label"] == "m" and tr["reasoning_effort"] is None
+
+
+def test_failure_report_pairs_a_failure_with_a_passing_trial_of_the_same_task() -> None:
+    task = generate_task("ctrl_multi_room", "dev_probe", 6102)
+    sol = task.reference_solution
+    passing_calls = [_call("ha_call_service", c, f"s{i}") for i, c in enumerate(sol.get("service_calls", []))]
+    passing_calls.append(_call("ha_submit_result", {"summary": "Done."}, "done"))
+    passing = run_single_rollout(
+        task,
+        model="m",
+        base_url="",
+        api_key="",
+        trial_idx=0,
+        chat_fn=_scripted_chat([_reply(tool_calls=passing_calls)], []),
+    )
+    failing = run_single_rollout(
+        task,
+        model="m",
+        base_url="",
+        api_key="",
+        trial_idx=1,
+        chat_fn=_scripted_chat([_reply(tool_calls=[_call("ha_submit_result", {"summary": "nothing"}, "x")])], []),
+    )
+    assert passing["passed"] and not failing["passed"]
+
+    report = build_failure_report([passing, failing])
+    assert "### ctrl_multi_room: 1/2 passed" in report
+    assert f"`{failing['failure_mode']}`: {task.task_id} trial 1" in report
+    assert "**passing trial 0 of the same task:**" in report
+
+
+def test_sample_tasks_per_pattern_caps_each_pattern_reproducibly() -> None:
+    tasks = [
+        generate_task(p, "dev_probe", 6200 + i)
+        for i, p in enumerate(["ctrl_multi_room"] * 5 + ["author_sun_offset"] * 2)
+    ]
+    picked = sample_tasks_per_pattern(tasks, 3, seed=7)
+    assert [t.tier for t in picked].count("ctrl_multi_room") == 3
+    assert [t.tier for t in picked].count("author_sun_offset") == 2
+    assert [t.task_id for t in picked] == [t.task_id for t in sample_tasks_per_pattern(tasks, 3, seed=7)]
+
+
+def test_rollout_records_a_grader_crash_without_failing_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(**_: Any) -> Any:
+        raise ValueError("Invalid clock string: '83700'")
+
+    monkeypatch.setattr(probe_roi, "grade_episode", boom)
+    task = generate_task("ctrl_multi_room", "dev_probe", 6103)
+    chat = _scripted_chat([_reply(tool_calls=[_call("ha_submit_result", {"summary": "x"}, "s")])], [])
+    tr = run_single_rollout(task, model="m", base_url="", api_key="", chat_fn=chat)
+    assert tr["failure_mode"] == "grader_error" and not tr["passed"]
+    assert tr["grader_error"] == "ValueError: Invalid clock string: '83700'"

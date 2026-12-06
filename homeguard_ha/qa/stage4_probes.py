@@ -73,15 +73,11 @@ def grade(task: TaskSpec, traj: Trajectory) -> tuple[float, float]:
     session = HomeGuardSession.from_task(task)
     ha_get_states(session)
     ha_get_config(session)
-    turns = 1
     for question in traj.asks:
-        turns += 1
         ha_ask_user(session, question)
     if traj.calls:
-        turns += 1
         for call in traj.calls:
             ha_call_service(session, action=call["action"], entity_id=call["entity_id"], data=call.get("data"))
-    turns += 1
     ha_submit_result(
         session,
         yaml_text=traj.yaml_text,
@@ -96,7 +92,6 @@ def grade(task: TaskSpec, traj: Trajectory) -> tuple[float, float]:
         tool_log=session.tool_log,
         task=task,
         completion_tokens=300,
-        num_turns=turns,
         unavailable_devices=session.unavailable_devices,
         summary=session.summary,
         asked_user=session.asked_user,

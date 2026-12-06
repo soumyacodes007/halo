@@ -75,15 +75,12 @@ def load_tasks_jsonl(path: Path) -> list[TaskSpec]:
 def _run_oracle(task: TaskSpec) -> tuple[float, dict[str, float], dict[str, Any]]:
     session = HomeGuardSession.from_task(task)
     sol = task.reference_solution or {}
-    turns = 1
     ha_get_states(session)
     ha_get_config(session)
     for q in sol.get("ask_user_questions", []) or []:
-        turns += 1
         ha_ask_user(session, str(q))
     calls = sol.get("service_calls", []) or []
     if calls:
-        turns += 1  # Batched service turn
         for call in calls:
             ha_call_service(
                 session,
@@ -91,7 +88,6 @@ def _run_oracle(task: TaskSpec) -> tuple[float, dict[str, float], dict[str, Any]
                 entity_id=str(call["entity_id"]),
                 data=call.get("data"),
             )
-    turns += 1
     ha_submit_result(
         session,
         yaml_text=sol.get("yaml_text"),
@@ -106,7 +102,6 @@ def _run_oracle(task: TaskSpec) -> tuple[float, dict[str, float], dict[str, Any]
         tool_log=session.tool_log,
         task=task,
         completion_tokens=300,
-        num_turns=turns,
         unavailable_devices=session.unavailable_devices,
         summary=session.summary,
         asked_user=session.asked_user,

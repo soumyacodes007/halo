@@ -15,6 +15,11 @@ def compute_config_hash(automations: list[dict[str, Any]]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
+def area_key(area: str) -> str:
+    """Match an area by id or display name: `Family Room`, `family-room` and `family_room` are one area."""
+    return "_".join(area.strip().lower().replace("-", " ").split())
+
+
 class EntityState(BaseModel):
     """State snapshot for a single Home Assistant entity."""
 
@@ -61,11 +66,11 @@ class VirtualHome(BaseModel):
     ) -> str:
         """Format matching entities as compact one-line summaries to avoid token bloat."""
         lines: list[str] = []
-        area_norm = area.strip().lower() if area else None
+        area_norm = area_key(area) if area else None
         domain_norm = domain.strip().lower() if domain else None
         for entity_id in sorted(self.entities):
             ent = self.entities[entity_id]
-            if area_norm and ent.area.lower() != area_norm:
+            if area_norm and area_key(ent.area) != area_norm:
                 continue
             if domain_norm and ent.domain.lower() != domain_norm:
                 continue
@@ -110,6 +115,24 @@ class TimelineCase(BaseModel):
     forbid_services: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class TemplateCase(BaseModel):
+    """A hidden home state a submitted template sensor must render to `expected` against."""
+
+    name: str
+    states: dict[str, str] = Field(default_factory=dict)
+    attributes: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    expected: str
+
+
+class CostBudget(BaseModel):
+    """Per-task cost reference for the efficiency bonus: the base model's median over passing episodes of the pattern."""
+
+    completion_tokens: int = Field(gt=0)
+    tool_calls: int = Field(gt=0)
+    turns: int = Field(gt=0)
+    observation_tokens: int = Field(gt=0)
+
+
 class TaskSpec(BaseModel):
     """Full specification for one HomeGuard-HA multi-turn RL/eval task."""
 
@@ -120,6 +143,8 @@ class TaskSpec(BaseModel):
     home: VirtualHome
     public_timelines: list[TimelineCase] = Field(default_factory=list)
     hidden_timelines: list[TimelineCase] = Field(default_factory=list)
+    template_cases: list[TemplateCase] = Field(default_factory=list)
+    cost_budget: CostBudget | None = None
     expected_final_states: dict[str, str] = Field(default_factory=dict)
     untouched_entities: list[str] = Field(default_factory=list)
     forbidden_actions: list[str] = Field(default_factory=list)

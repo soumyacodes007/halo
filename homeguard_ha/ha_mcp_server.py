@@ -1,4 +1,4 @@
-"""Real MCP (stdio) server wrapping HomeGuard-HA's shared 7-tool core."""
+"""Real MCP (stdio) server wrapping HomeGuard-HA's shared 8-tool core."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .ha_tools import (
     ha_call_service,
     ha_get_config,
     ha_get_states,
+    ha_render_template,
     ha_simulate_yaml,
     ha_submit_result,
     ha_validate_yaml,
@@ -52,6 +53,11 @@ def build_mcp_server(task: TaskSpec, *, name: str = "homeguard-ha") -> FastMCP:
     def tool_simulate_yaml(yaml_text: str) -> str:
         """Dry-run valid automation YAML against public preview timelines."""
         return ha_simulate_yaml(session, yaml_text=yaml_text)
+
+    @mcp.tool(name="ha_render_template")
+    def tool_render_template(template: str) -> str:
+        """Render a Home Assistant Jinja template against the current home state."""
+        return ha_render_template(session, template=template)
 
     @mcp.tool(name="ha_ask_user")
     def tool_ask_user(question: str) -> str:

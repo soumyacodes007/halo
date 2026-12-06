@@ -10,7 +10,7 @@
 environment_type: homeguard_ha
 
 environment_kwargs:
-  max_turns: 8
+  max_turns: 12                # HOMEGUARD_MAX_TURNS; the probe plays the same limit
   tool_success_reward: 0.0
   tool_error_penalty: 0.05
   turn_overflow_penalty: 0.1

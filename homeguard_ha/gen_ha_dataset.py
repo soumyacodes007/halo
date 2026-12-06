@@ -11,7 +11,8 @@ from typing import Any
 
 import yaml
 
-from .models import EntityState, TaskSpec, TimelineCase, TimelineEvent, VirtualHome
+from .ha_simulator import _classify_case_type, simulate_automations
+from .models import EntityState, TaskSpec, TemplateCase, TimelineCase, TimelineEvent, VirtualHome
 
 GENERATOR_VERSION = "2026.7-v3"
 HA_VERSION = "2026.7"
@@ -49,6 +50,17 @@ UNSEEN_PATTERNS: list[str] = [
     "unseen_parallel_alerts",
     "unseen_input_number_threshold",
     "unseen_away_all_off",
+]
+
+# Harder patterns built for GRPO signal: multi-branch logic, compound bugs and whole-home sweeps.
+HARD_PATTERNS: list[str] = [
+    "hard_motion_light_timeout",
+    "hard_night_heat_guard",
+    "hard_repair_compound",
+    "hard_ctrl_away_sweep",
+    "hard_template_sensor",
+    "hard_window_hvac_pause",
+    "hard_presence_dark_light",
 ]
 
 # Strictly disjoint vocabularies by split so train, dev_probe, and eval_locked share zero room/entity/device names.
@@ -268,6 +280,47 @@ def _build_siblings(rng: random.Random, r: dict[str, Any], count: int) -> list[d
     return pool[: max(1, min(count, len(pool)))]
 
 
+def _build_extra_siblings(rng: random.Random, r: dict[str, Any]) -> list[dict[str, Any]]:
+    """Two richer existing automations (durations, service data, weekday windows) a hard task must copy unchanged."""
+    tok = _short_id(rng)
+    pool = [
+        {
+            "id": f"util_vent_idle_off_{tok}_5",
+            "alias": f"{r['r_util_lbl']} Vent Idle Off",
+            "triggers": [{"trigger": "state", "entity_id": r["util_occ"], "to": "off", "for": "00:15:00"}],
+            "actions": [{"action": "fan.turn_off", "target": {"entity_id": r["util_fan"]}}],
+        },
+        {
+            "id": f"doorbell_porch_glow_{tok}_6",
+            "alias": f"{r['r_entry_lbl']} Doorbell Glow",
+            "mode": "single",
+            "triggers": [{"trigger": "state", "entity_id": r["doorbell"], "to": "on"}],
+            "conditions": [{"condition": "state", "entity_id": r["quiet_flag"], "state": "off"}],
+            "actions": [
+                {
+                    "action": "light.turn_on",
+                    "target": {"entity_id": r["entry_light"]},
+                    "data": {"brightness_pct": 60},
+                }
+            ],
+        },
+        {
+            "id": f"weekday_warmup_{tok}_7",
+            "alias": f"{r['r_lounge_lbl']} Weekday Warm-up",
+            "triggers": [{"trigger": "time", "at": "06:45:00"}],
+            "conditions": [{"condition": "time", "weekday": ["mon", "tue", "wed", "thu", "fri"]}],
+            "actions": [
+                {
+                    "action": "climate.set_temperature",
+                    "target": {"entity_id": r["climate"]},
+                    "data": {"temperature": 21},
+                }
+            ],
+        },
+    ]
+    return rng.sample(pool, 2)
+
+
 def _build_home(split: str, rng: random.Random) -> tuple[VirtualHome, dict[str, Any]]:
     """Build a diverse, realistic split-isolated VirtualHome plus role map."""
     bucket = _split_bucket(split)
@@ -387,8 +440,7 @@ def _build_home(split: str, rng: random.Random) -> tuple[VirtualHome, dict[str, 
         weekday=rng.choice(["mon", "tue", "wed", "thu"]),
     )
     roles["siblings"] = siblings
-    roles["p_entry"] = p_entry
-    roles["p_lounge"] = p_lounge
+    roles.update(p_entry=p_entry, p_lounge=p_lounge, p_cook=p_cook, p_sleep=p_sleep, p_bath=p_bath, p_util=p_util)
     return home, roles
 
 
@@ -502,6 +554,90 @@ def _replace_at_pos(autos: list[dict[str, Any]], idx: int, fixed: dict[str, Any]
     return [*autos[:idx], fixed, *autos[idx + 1 :]]
 
 
+def _activity_events(home: VirtualHome, entity_ids: list[str]) -> list[TimelineEvent]:
+    events: list[TimelineEvent] = []
+    for i, eid in enumerate(entity_ids):
+        state = home.entities[eid].state
+        if eid.startswith("person."):
+            flips = ("not_home", "home") if state == "home" else ("home", "not_home")
+        elif eid.startswith("sensor."):
+            try:
+                value = float(state)
+            except ValueError:
+                continue
+            flips = (f"{value + 7:g}", f"{value:g}")
+        else:
+            flips = ("off", "on") if state == "on" else ("on", "off")
+        events += [
+            TimelineEvent(at_seconds=5 + 3 * i, entity_id=eid, to_state=flips[0]),
+            TimelineEvent(at_seconds=30 + 3 * i, entity_id=eid, to_state=flips[1]),
+        ]
+    return events
+
+
+def add_unrelated_activity_case(task: TaskSpec) -> TaskSpec:
+    """Append a hidden negative case in which entities the task's automation never references change state.
+
+    The services the positive cases expect are forbidden and the entities they drive must keep their starting
+    state, so a trigger that fires on any change fails it; the case is kept only when the reference YAML passes.
+    """
+    gold = task.reference_solution.get("yaml_text")
+    timelines = [*task.public_timelines, *task.hidden_timelines]
+    if (
+        not gold
+        or not task.require_yaml
+        or task.template_cases
+        or not task.hidden_timelines
+        or any(c.name == "neg_unrelated_activity" for c in timelines)
+    ):
+        return task
+    positives = [c for c in timelines if _classify_case_type(c, task.home) == "positive"]
+    if not positives:
+        return task
+    base = positives[0]
+
+    def initial(eid: str) -> str | None:
+        return base.initial_states.get(eid, task.home.entities[eid].state if eid in task.home.entities else None)
+
+    # Entities a positive case drives away from where this case starts must stay put.
+    hold = {eid: initial(eid) for c in positives for eid, exp in c.expect_states.items() if initial(eid) != str(exp)}
+    existing = {json.dumps(a, sort_keys=True) for a in task.home.existing_automations}
+    written = [a for a in yaml.safe_load(gold) or [] if json.dumps(a, sort_keys=True) not in existing]
+    referenced = json.dumps(written) + json.dumps([c.model_dump() for c in positives])
+    pool = sorted(
+        eid
+        for eid in task.home.entities
+        if eid.startswith(("binary_sensor.", "sensor.", "input_boolean.", "person.")) and eid not in referenced
+    )
+    events = _activity_events(task.home, random.Random(task.task_id).sample(pool, min(4, len(pool))))
+    forbid = list(
+        {
+            json.dumps({k: s[k] for k in ("action", "entity_id") if k in s}, sort_keys=True): {
+                k: s[k] for k in ("action", "entity_id") if k in s
+            }
+            for c in positives
+            for s in c.expect_services
+        }.values()
+    )
+    if len({e.entity_id for e in events}) < 2 or not (forbid or hold):
+        return task
+    case = base.model_copy(
+        update={
+            "name": "neg_unrelated_activity",
+            "is_hidden": True,
+            "case_type": "negative",
+            "events": events,
+            "duration_seconds": 60,
+            "expect_states": {eid: state for eid, state in hold.items() if state is not None},
+            "expect_services": [],
+            "forbid_services": forbid,
+        }
+    )
+    if not simulate_automations(gold, task.home, [case]).case_results[0].passed:
+        return task
+    return task.model_copy(update={"hidden_timelines": [*task.hidden_timelines, case]})
+
+
 def generate_task(pattern: str, split: str, seed: int) -> TaskSpec:
     """Deterministically construct one fair, verified, high-diversity HomeGuard-HA TaskSpec."""
     rng = random.Random(seed)
@@ -532,6 +668,8 @@ def generate_task(pattern: str, split: str, seed: int) -> TaskSpec:
     require_canonical_2026 = False
     target_ids: list[str] = []
     ref_sol: dict[str, Any] = {}
+    metadata_extra: dict[str, Any] = {}
+    template_cases: list[TemplateCase] = []
 
     # ------------------------------------------------------------------
     # CONTROL PATTERNS
@@ -2661,6 +2799,1086 @@ def generate_task(pattern: str, split: str, seed: int) -> TaskSpec:
             "summary": "Secured home for departure.",
         }
 
+    # ------------------------------------------------------------------
+    # HARD PATTERNS (multi-branch logic, compound bugs, whole-home sweeps)
+    # ------------------------------------------------------------------
+    elif pattern == "hard_motion_light_timeout":
+        workflow = "author_yaml"
+        require_yaml = True
+        siblings = [*siblings, *_build_extra_siblings(rng, r)]
+        home.existing_automations = siblings
+        mins = rng.choice(vocab["motion_delays"])
+        clear_sec = mins * 60
+        motion, light = r["entry_motion"], r["entry_light"]
+        auto = {
+            "id": f"night_motion_light_{tok}",
+            "alias": f"{r['r_entry_lbl']} Night Motion Light",
+            "mode": "restart",
+            "triggers": [
+                {"trigger": "state", "entity_id": motion, "to": "on", "id": "motion_on"},
+                {
+                    "trigger": "state",
+                    "entity_id": motion,
+                    "to": "off",
+                    "for": f"00:{mins:02d}:00",
+                    "id": "motion_clear",
+                },
+            ],
+            "actions": [
+                {
+                    "choose": [
+                        {
+                            "conditions": [
+                                {"condition": "trigger", "id": "motion_on"},
+                                {"condition": "state", "entity_id": "sun.sun", "state": "below_horizon"},
+                            ],
+                            "sequence": [{"action": "light.turn_on", "target": {"entity_id": light}}],
+                        },
+                        {
+                            "conditions": [{"condition": "trigger", "id": "motion_clear"}],
+                            "sequence": [{"action": "light.turn_off", "target": {"entity_id": light}}],
+                        },
+                    ]
+                }
+            ],
+        }
+        gold_yaml = _dump_autos([*siblings, auto])
+        lbl = r["r_entry_lbl"]
+        train_tpls = [
+            f"after dark, when {lbl} motion turns on, switch on the {lbl} light. turn it off once there has been no motion for {mins} minutes; new motion restarts the countdown, and it should still switch off even if the sun is up by then. keep my other automations",
+            f"motion light for {lbl}: only turn it on when the sun is down, but always turn it off after {mins} min without motion (any motion resets the {mins} min). dont touch the existing rules",
+            f"i want the {lbl} light to come on with motion at night and go off {mins} minutes after the motion stops. if someone moves again it should stay on. the off part must work in daylight too. preserve existing automations",
+            f"set up {motion} -> {light}: on when motion starts and the sun is below the horizon, off after {mins} minutes of no motion (timer restarts on new motion, off works day or night), keep siblings",
+            f"night-time motion lighting in the {lbl}: light on when motion is detected after sunset, light off when the sensor has been clear for {mins} minutes, even if it got light outside meanwhile. leave my other automations as they are",
+            f"can u make the {lbl} light motion activated but only at night, and switch it off {mins} mins after the last motion no matter the time of day? keep everything else",
+        ]
+        dev_tpls = [
+            f"{lbl} light: on with motion only while the sun is down, off after {mins} minutes without motion (new motion restarts it, works in daylight too); keep siblings",
+            f"build a night motion light for {lbl} that turns off {mins} min after the last motion, day or night, preserving existing rules",
+            f"turn on {light} when {motion} detects motion after dark and turn it off after {mins} minutes of no motion at any time; keep other automations",
+        ]
+        eval_tpls = [
+            f"Create an automation that turns on the {lbl} light when {lbl} motion is detected while the sun is below the horizon, and turns it off after {mins} minutes without motion (new motion restarts the countdown; the off must also happen in daylight). Keep existing automations.",
+            f"Make the {lbl} light motion-activated at night only, switching off {mins} minutes after the last motion regardless of the time of day. Preserve sibling automations.",
+            f"Add a night motion light: {motion} turns on {light} after dark; once motion has been clear for {mins} minutes the light goes off, day or night. Keep other rules unchanged.",
+            f"Automate the {lbl} light: on for motion only when the sun is down, off after {mins} quiet minutes even if the sun has risen. Leave existing automations intact.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        public_tl, hidden_tl = _pos_neg_yaml_cases(
+            pub_case=TimelineCase(
+                name="pub_night_motion_on",
+                is_hidden=False,
+                initial_clock="21:30:00",
+                sun_state="below_horizon",
+                initial_states={motion: "off", light: "off"},
+                events=[TimelineEvent(at_seconds=5, entity_id=motion, to_state="on")],
+                duration_seconds=30,
+                expect_states={light: "on"},
+            ),
+            pos_cases=[
+                TimelineCase(
+                    name="pos_night_clears_after_timeout",
+                    case_type="positive",
+                    initial_clock="22:10:00",
+                    sun_state="below_horizon",
+                    initial_states={motion: "off", light: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=motion, to_state="on"),
+                        TimelineEvent(at_seconds=20, entity_id=motion, to_state="off"),
+                    ],
+                    duration_seconds=20 + clear_sec + 15,
+                    expect_states={light: "off"},
+                    expect_services=[
+                        {"action": "light.turn_on", "entity_id": light},
+                        {"action": "light.turn_off", "entity_id": light},
+                    ],
+                ),
+                TimelineCase(
+                    name="pos_sunrise_still_turns_off",
+                    case_type="positive",
+                    initial_clock="06:20:00",
+                    sun_state="below_horizon",
+                    initial_states={motion: "off", light: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=motion, to_state="on"),
+                        TimelineEvent(at_seconds=30, event_type="sun", sun_state="above_horizon"),
+                        TimelineEvent(at_seconds=40, entity_id=motion, to_state="off"),
+                    ],
+                    duration_seconds=40 + clear_sec + 15,
+                    expect_states={light: "off"},
+                    expect_services=[{"action": "light.turn_off", "entity_id": light}],
+                ),
+            ],
+            neg_cases=[
+                TimelineCase(
+                    name="neg_daytime_motion_ignored",
+                    case_type="negative",
+                    initial_clock="13:00:00",
+                    sun_state="above_horizon",
+                    initial_states={motion: "off", light: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=motion, to_state="on"),
+                        TimelineEvent(at_seconds=15, entity_id=motion, to_state="off"),
+                    ],
+                    duration_seconds=15 + clear_sec + 15,
+                    expect_states={light: "off"},
+                    forbid_services=[{"action": "light.turn_on", "entity_id": light}],
+                ),
+                TimelineCase(
+                    name="neg_new_motion_restarts_countdown",
+                    case_type="negative",
+                    initial_clock="23:00:00",
+                    sun_state="below_horizon",
+                    initial_states={motion: "off", light: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=motion, to_state="on"),
+                        TimelineEvent(at_seconds=20, entity_id=motion, to_state="off"),
+                        TimelineEvent(at_seconds=20 + clear_sec - 30, entity_id=motion, to_state="on"),
+                        TimelineEvent(at_seconds=20 + clear_sec - 20, entity_id=motion, to_state="off"),
+                    ],
+                    duration_seconds=20 + clear_sec + 30,
+                    expect_states={light: "on"},
+                ),
+                TimelineCase(
+                    name="neg_long_presence_keeps_light_on",
+                    case_type="negative",
+                    initial_clock="20:40:00",
+                    sun_state="below_horizon",
+                    initial_states={motion: "off", light: "off"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=motion, to_state="on")],
+                    duration_seconds=5 + clear_sec + 60,
+                    expect_states={light: "on"},
+                    forbid_services=[{"action": "light.turn_off", "entity_id": light}],
+                ),
+            ],
+        )
+        ref_sol = {
+            "yaml_text": gold_yaml,
+            "summary": f"Added night motion light with trigger ids: on after dark, off after {mins} min clear at any time.",
+        }
+
+    elif pattern == "hard_night_heat_guard":
+        workflow = "author_yaml"
+        require_yaml = True
+        siblings = [*siblings, *_build_extra_siblings(rng, r)]
+        home.existing_automations = siblings
+        temp, heater = r["temp_sensor"], r["lounge_heater"]
+        home.entities[heater].state = "off"
+        cold = rng.choice(vocab["temp_thresholds"])
+        warm = cold + 2
+        hold_mins = rng.choice(vocab["debounce_mins"])
+        hold_sec = hold_mins * 60
+        after = rng.choice(vocab["midnight_afters"])
+        before = rng.choice(vocab["midnight_befores"])
+        after_s = int(after[:2]) * 3600 + int(after[3:5]) * 60
+        late_clock = f"{(after_s + 1800) // 3600 % 24:02d}:{(after_s + 1800) // 60 % 60:02d}:00"
+        auto = {
+            "id": f"night_heat_guard_{tok}",
+            "alias": f"{r['r_lounge_lbl']} Night Heat Guard",
+            "triggers": [
+                {
+                    "trigger": "numeric_state",
+                    "entity_id": temp,
+                    "below": cold,
+                    "for": f"00:{hold_mins:02d}:00",
+                    "id": "cold",
+                },
+                {"trigger": "numeric_state", "entity_id": temp, "above": warm, "id": "warm"},
+            ],
+            "actions": [
+                {
+                    "choose": [
+                        {
+                            "conditions": [
+                                {"condition": "trigger", "id": "cold"},
+                                {"condition": "time", "after": after, "before": before},
+                            ],
+                            "sequence": [{"action": "switch.turn_on", "target": {"entity_id": heater}}],
+                        },
+                        {
+                            "conditions": [{"condition": "trigger", "id": "warm"}],
+                            "sequence": [{"action": "switch.turn_off", "target": {"entity_id": heater}}],
+                        },
+                    ]
+                }
+            ],
+        }
+        gold_yaml = _dump_autos([*siblings, auto])
+        lbl = r["r_lounge_lbl"]
+        a_hm, b_hm = after[:5], before[:5]
+        train_tpls = [
+            f"overnight between {a_hm} and {b_hm}, if the {lbl} temperature stays below {cold}C for {hold_mins} minutes, turn on the {lbl} heater. turn the heater off whenever it gets above {warm}C, at any time of day. keep my other automations",
+            f"night heat guard for {lbl}: heater on when it's been under {cold} degrees for {hold_mins} min, but only from {a_hm} to {b_hm}. heater off as soon as the temp goes over {warm}, day or night. dont change existing rules",
+            f"{temp} below {cold} for {hold_mins} minutes between {a_hm} and {b_hm} -> {heater} on; {temp} above {warm} -> {heater} off (any time). preserve siblings",
+            f"pls keep the {lbl} from getting cold at night: from {a_hm} till {b_hm}, if it's below {cold}C for {hold_mins} mins switch the {lbl} heater on, and switch it off once it's above {warm}C whatever the time. leave other automations alone",
+            f"i want the {lbl} heater to kick in overnight ({a_hm}-{b_hm}) after {hold_mins} minutes under {cold} degrees, and shut off above {warm} degrees anytime. keep the existing automations",
+        ]
+        dev_tpls = [
+            f"between {a_hm} and {b_hm}, turn on the {lbl} heater after {hold_mins} min below {cold}C; turn it off above {warm}C at any hour; keep siblings",
+            f"{lbl} overnight heating: {hold_mins} minutes under {cold} degrees from {a_hm} to {b_hm} turns the heater on, over {warm} turns it off anytime",
+            f"build a night heat guard: {temp} under {cold} for {hold_mins}m during {a_hm}-{b_hm} -> {heater} on, above {warm} -> off at any time",
+        ]
+        eval_tpls = [
+            f"Between {a_hm} and {b_hm}, turn on the {lbl} heater once the {lbl} temperature has stayed below {cold}C for {hold_mins} minutes; turn it off whenever the temperature rises above {warm}C, at any time. Keep existing automations.",
+            f"Create an overnight heat guard for the {lbl}: heater on after {hold_mins} minutes below {cold} degrees (only {a_hm}-{b_hm}), heater off above {warm} degrees day or night. Preserve siblings.",
+            f"Automate {heater}: switch on when {temp} is under {cold} for {hold_mins} minutes during {a_hm}-{b_hm}, switch off when it exceeds {warm} at any hour. Leave other rules unchanged.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        warm_s, cold_s = str(warm + 1), str(cold - 2)
+        public_tl, hidden_tl = _pos_neg_yaml_cases(
+            pub_case=TimelineCase(
+                name="pub_late_cold_heats",
+                is_hidden=False,
+                initial_clock=late_clock,
+                initial_states={temp: warm_s, heater: "off"},
+                events=[TimelineEvent(at_seconds=5, entity_id=temp, to_state=cold_s)],
+                duration_seconds=5 + hold_sec + 20,
+                expect_states={heater: "on"},
+            ),
+            pos_cases=[
+                TimelineCase(
+                    name="pos_after_midnight_cold_heats",
+                    case_type="positive",
+                    initial_clock="02:30:00",
+                    initial_states={temp: warm_s, heater: "off"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=temp, to_state=str(cold - 1))],
+                    duration_seconds=5 + hold_sec + 20,
+                    expect_states={heater: "on"},
+                    expect_services=[{"action": "switch.turn_on", "entity_id": heater}],
+                ),
+                TimelineCase(
+                    name="pos_daytime_warm_turns_off",
+                    case_type="positive",
+                    initial_clock="10:15:00",
+                    initial_states={temp: str(cold), heater: "on"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=temp, to_state=str(warm + 2))],
+                    duration_seconds=30,
+                    expect_states={heater: "off"},
+                    expect_services=[{"action": "switch.turn_off", "entity_id": heater}],
+                ),
+            ],
+            neg_cases=[
+                TimelineCase(
+                    name="neg_daytime_cold_ignored",
+                    case_type="negative",
+                    initial_clock="14:00:00",
+                    initial_states={temp: warm_s, heater: "off"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=temp, to_state=cold_s)],
+                    duration_seconds=5 + hold_sec + 20,
+                    expect_states={heater: "off"},
+                    forbid_services=[{"action": "switch.turn_on", "entity_id": heater}],
+                ),
+                TimelineCase(
+                    name="neg_brief_dip_ignored",
+                    case_type="negative",
+                    initial_clock=late_clock,
+                    initial_states={temp: warm_s, heater: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=temp, to_state=cold_s),
+                        TimelineEvent(at_seconds=5 + hold_sec - 30, entity_id=temp, to_state=str(cold + 1)),
+                    ],
+                    duration_seconds=5 + hold_sec + 30,
+                    expect_states={heater: "off"},
+                    forbid_services=[{"action": "switch.turn_on", "entity_id": heater}],
+                ),
+                TimelineCase(
+                    name="neg_mild_rise_keeps_heating",
+                    case_type="negative",
+                    initial_clock="03:00:00",
+                    initial_states={temp: cold_s, heater: "on"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=temp, to_state=str(cold + 1))],
+                    duration_seconds=30,
+                    expect_states={heater: "on"},
+                    forbid_services=[{"action": "switch.turn_off", "entity_id": heater}],
+                ),
+            ],
+        )
+        ref_sol = {
+            "yaml_text": gold_yaml,
+            "summary": f"Added night heat guard: on after {hold_mins} min below {cold} during {a_hm}-{b_hm}, off above {warm} anytime.",
+        }
+
+    elif pattern == "hard_repair_compound":
+        workflow = "debug_log"
+        require_yaml = True
+        siblings = [*siblings, *_build_extra_siblings(rng, r)]
+        hum, fan, away = r["humidity_sensor"], r["bath_fan"], r["away_sensor"]
+        high, low = rng.choice(vocab["hysteresis_pairs"])
+        rule_id = f"bath_humidity_fan_{tok}"
+        target_ids = [rule_id]
+        fixed = {
+            "id": rule_id,
+            "alias": f"{r['r_bath_lbl']} Humidity Fan",
+            "triggers": [{"trigger": "numeric_state", "entity_id": hum, "above": high}],
+            "conditions": [{"condition": "state", "entity_id": away, "state": "off"}],
+            "actions": [
+                {"action": "fan.turn_on", "target": {"entity_id": fan}},
+                {
+                    "wait_for_trigger": [{"trigger": "numeric_state", "entity_id": hum, "below": low}],
+                    "timeout": "00:30:00",
+                    "continue_on_timeout": True,
+                },
+                {"action": "fan.turn_off", "target": {"entity_id": fan}},
+            ],
+        }
+        bugs = sorted(
+            rng.sample(["state_trigger", "false_state", "wait_direction", "timeout_seconds"], rng.choice([2, 3, 3]))
+        )
+        broken = json.loads(json.dumps(fixed))
+        if "state_trigger" in bugs:
+            broken["triggers"] = [{"trigger": "state", "entity_id": hum, "to": str(high)}]
+        if "false_state" in bugs:
+            broken["conditions"] = [{"condition": "state", "entity_id": away, "state": "false"}]
+        if "wait_direction" in bugs:
+            broken["actions"][1]["wait_for_trigger"] = [{"trigger": "numeric_state", "entity_id": hum, "above": low}]
+        if "timeout_seconds" in bugs:
+            broken["actions"][1]["timeout"] = 30
+        existing, idx = _insert_at_varied_pos(siblings, broken, rng)
+        home.existing_automations = existing
+        gold_yaml = _dump_autos(_replace_at_pos(existing, idx, fixed))
+        # Eval prompts describe the same faults in their own words so no phrase is shared with training prompts.
+        formal = bucket == "eval_locked"
+        symptoms: list[str] = []
+        if "state_trigger" in bugs or "false_state" in bugs:
+            symptoms.append(
+                "the fan rarely starts when the humidity rises"
+                if formal
+                else "most of the time it doesn't come on at all after a shower"
+            )
+        if "timeout_seconds" in bugs:
+            symptoms.append(
+                "once started, the fan stops after roughly 30 seconds while humidity is still high"
+                if formal
+                else "when it does run it shuts off after about half a minute even though the room is still steamy"
+            )
+        elif "wait_direction" in bugs:
+            symptoms.append(
+                "once started, the fan stays on for the full 30-minute limit after humidity has fallen"
+                if formal
+                else "when it does run it keeps going for half an hour even after the humidity is back down"
+            )
+        lbl = r["r_bath_lbl"]
+        symptom_txt = ", and ".join(symptoms) if symptoms else "it doesn't behave right"
+        spec_txt = (
+            (
+                f"run the fan while humidity exceeds {high}% except in away mode, stop it when humidity falls "
+                f"below {low}%, and stop waiting after 30 minutes"
+            )
+            if formal
+            else (
+                f"the fan should turn on when humidity goes above {high}% (unless the house is in away mode) "
+                f"and turn off once it drops below {low}%, giving up after 30 minutes"
+            )
+        )
+        train_tpls = [
+            f"my {lbl} humidity fan automation `{rule_id}` is a mess: {symptom_txt}. {spec_txt}. there might be more than one problem. fix it and keep my other automations",
+            f"`{rule_id}` misbehaves — {symptom_txt}. what i want: {spec_txt}. find every bug and fix it without touching the other rules",
+            f"can u debug `{rule_id}`? {symptom_txt}. intended: {spec_txt}. keep siblings",
+            f"{lbl} fan rule `{rule_id}` broken ({symptom_txt}). {spec_txt}. please repair all of it, other automations stay as they are",
+            f"fix `{rule_id}`: {symptom_txt}. it's supposed to work like this: {spec_txt}. dont change anything else",
+        ]
+        dev_tpls = [
+            f"`{rule_id}` is broken: {symptom_txt}. intended behaviour: {spec_txt}. fix every bug, keep siblings",
+            f"debug the {lbl} humidity fan (`{rule_id}`): {symptom_txt}. {spec_txt}",
+            f"repair `{rule_id}` so that {spec_txt}; right now {symptom_txt}. leave other automations alone",
+        ]
+        eval_tpls = [
+            f"The {lbl} humidity fan automation `{rule_id}` is unreliable: {symptom_txt}. Intended behaviour: {spec_txt}. Find and fix every bug while keeping the other automations unchanged.",
+            f"Diagnose `{rule_id}` ({symptom_txt}) and repair it so that {spec_txt}. Preserve sibling automations.",
+            f"Troubleshoot `{rule_id}`: {symptom_txt}. It should work as follows: {spec_txt}. Fix all problems without altering other rules.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        above_s, below_s = str(high + 8), str(low - 5)
+        public_tl, hidden_tl = _pos_neg_yaml_cases(
+            pub_case=TimelineCase(
+                name="pub_shower_turns_fan_on",
+                is_hidden=False,
+                initial_states={hum: "48", fan: "off", away: "off"},
+                events=[TimelineEvent(at_seconds=5, entity_id=hum, to_state=str(high + 5))],
+                duration_seconds=30,
+                expect_states={fan: "on"},
+            ),
+            pos_cases=[
+                TimelineCase(
+                    name="pos_rise_turns_fan_on",
+                    case_type="positive",
+                    initial_states={hum: "45", fan: "off", away: "off"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=hum, to_state=above_s)],
+                    duration_seconds=40,
+                    expect_states={fan: "on"},
+                    expect_services=[{"action": "fan.turn_on", "entity_id": fan}],
+                ),
+                TimelineCase(
+                    name="pos_drop_turns_fan_off",
+                    case_type="positive",
+                    initial_states={hum: "45", fan: "off", away: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=hum, to_state=above_s),
+                        TimelineEvent(at_seconds=240, entity_id=hum, to_state=below_s),
+                    ],
+                    duration_seconds=300,
+                    expect_states={fan: "off"},
+                    expect_services=[
+                        {"action": "fan.turn_on", "entity_id": fan},
+                        {"action": "fan.turn_off", "entity_id": fan},
+                    ],
+                ),
+            ],
+            neg_cases=[
+                TimelineCase(
+                    name="neg_away_mode_blocks",
+                    case_type="negative",
+                    initial_states={hum: "45", fan: "off", away: "on"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=hum, to_state=above_s)],
+                    duration_seconds=40,
+                    expect_states={fan: "off"},
+                    forbid_services=[{"action": "fan.turn_on", "entity_id": fan}],
+                ),
+                TimelineCase(
+                    name="neg_stays_on_while_humid",
+                    case_type="negative",
+                    initial_states={hum: "45", fan: "off", away: "off"},
+                    events=[
+                        TimelineEvent(at_seconds=5, entity_id=hum, to_state=above_s),
+                        TimelineEvent(at_seconds=300, entity_id=hum, to_state=str(low + 2)),
+                    ],
+                    duration_seconds=600,
+                    expect_states={fan: "on"},
+                    forbid_services=[{"action": "fan.turn_off", "entity_id": fan}],
+                ),
+                TimelineCase(
+                    name="neg_small_rise_ignored",
+                    case_type="negative",
+                    initial_states={hum: "45", fan: "off", away: "off"},
+                    events=[TimelineEvent(at_seconds=5, entity_id=hum, to_state=str(high - 3))],
+                    duration_seconds=40,
+                    expect_states={fan: "off"},
+                    forbid_services=[{"action": "fan.turn_on", "entity_id": fan}],
+                ),
+            ],
+        )
+        ref_sol = {"yaml_text": gold_yaml, "summary": f"Fixed {len(bugs)} bugs in `{rule_id}`: {', '.join(bugs)}."}
+        metadata_extra = {"bugs": bugs}
+
+    elif pattern == "hard_ctrl_away_sweep":
+        workflow = "control"
+        rooms = [
+            (
+                "lounge",
+                r["r_lounge"],
+                r["r_lounge_lbl"],
+                r["lounge_occ"],
+                [r["lounge_light"], r["lounge_light_b"], r["lounge_heater"]],
+            ),
+            ("cook", r["r_cook"], r["r_cook_lbl"], None, [r["cook_light"], r["cook_light_b"]]),
+            (
+                "sleep",
+                r["r_sleep"],
+                r["r_sleep_lbl"],
+                None,
+                [r["sleep_light_a"], r["sleep_light_b"], r["sleep_heater"]],
+            ),
+            ("bath", r["r_bath"], r["r_bath_lbl"], None, [r["bath_fan"]]),
+            ("util", r["r_util"], r["r_util_lbl"], r["util_occ"], [r["util_heater"], r["util_fan"]]),
+        ]
+        prefixes = {"cook": r["r_cook"], "sleep": r["r_sleep"], "bath": r["r_bath"]}
+        swept: list[tuple[str, str, str, list[str]]] = []
+        for key, area, label, occ, devices in rooms:
+            if occ is None:
+                occ = f"binary_sensor.{prefixes[key]}_occupancy"
+                home.entities[occ] = EntityState(
+                    entity_id=occ,
+                    area=area,
+                    state="off",
+                    friendly_name=f"{label} Occupancy",
+                    attributes={"device_class": "occupancy"},
+                )
+            swept.append((key, label, occ, devices))
+        while True:
+            occupied = {key: rng.random() < 0.4 for key, *_ in swept}
+            states = {eid: ("on" if rng.random() < 0.6 else "off") for _, _, _, devs in swept for eid in devs}
+            empty_on = [e for key, _, _, devs in swept if not occupied[key] for e in devs if states[e] == "on"]
+            busy_on = [e for key, _, _, devs in swept if occupied[key] for e in devs if states[e] == "on"]
+            if any(occupied.values()) and len(empty_on) >= 3 and busy_on:
+                break
+        for key, _label, occ, devs in swept:
+            home.entities[occ].state = "on" if occupied[key] else "off"
+            for eid in devs:
+                home.entities[eid].state = states[eid]
+        nap_key = rng.choice([k for k, *_ in swept if not occupied[k]]) if rng.random() < 0.5 else None
+        door_closed = rng.random() < 0.6
+        home.entities[r["entry_door"]].state = "off" if door_closed else "on"
+        home.entities[r["lock"]].state = "unlocked"
+        home.entities[r["entry_light"]].state = "on"
+        calls: list[dict[str, Any]] = []
+        for key, _label, _occ, devs in swept:
+            for eid in devs:
+                if occupied[key] or key == nap_key or states[eid] == "off":
+                    untouched.append(eid)
+                else:
+                    expected_states[eid] = "off"
+                    calls.append({"action": f"{eid.split('.')[0]}.turn_off", "entity_id": eid})
+        expected_states[r["entry_light"]] = "off"
+        calls.append({"action": "light.turn_off", "entity_id": r["entry_light"]})
+        if door_closed:
+            expected_states[r["lock"]] = "locked"
+            calls.append({"action": "lock.lock", "entity_id": r["lock"]})
+        else:
+            untouched.append(r["lock"])
+        untouched += [r["alarm"], r["cover"]]
+        elbl = r["r_entry_lbl"]
+        nap_txt = ""
+        if nap_key is not None:
+            nap_lbl = next(label for key, label, *_ in swept if key == nap_key)
+            nap_txt = rng.choice(
+                [
+                    f" but don't touch anything in the {nap_lbl}, someone is napping there even if the sensor says empty.",
+                    f" (skip the {nap_lbl} completely, the kid is asleep in there and the sensor misses it).",
+                    f" leave the {nap_lbl} exactly as it is though, grandma is resting.",
+                ]
+            )
+        train_tpls = [
+            f"heading out. turn off every light, heater and fan that's on in rooms where the occupancy sensor says nobody is there, leave occupied rooms alone,{nap_txt} turn off the {elbl} light, and lock the {elbl} deadbolt but only if the {elbl} door is closed",
+            f"i'm leaving: switch off lights/heaters/fans in all empty rooms (go by the occupancy sensors, don't touch rooms with people in them).{nap_txt} also {elbl} light off, and lock the front deadbolt if the {elbl} door is shut — if it's open leave the lock and tell me",
+            f"away sweep pls: anything on in an unoccupied room -> off (lights, heaters, fans), occupied rooms untouched.{nap_txt} kill the {elbl} light and lock up the {elbl} deadbolt only when the door is closed",
+            f"before i go: check each room's occupancy and turn off whatever lights, heaters or fans are running where nobody is.{nap_txt} {elbl} light off too. lock the {elbl} door only if it's actually closed",
+            f"do an energy sweep: rooms with no one in them get their lights, heaters and fans switched off, rooms with people keep everything as is.{nap_txt} then turn off the {elbl} light and lock the deadbolt if the {elbl} door is closed",
+        ]
+        dev_tpls = [
+            f"leaving now: turn off lights, heaters and fans in every empty room (per occupancy sensors), leave occupied rooms as they are,{nap_txt} switch off the {elbl} light and lock the deadbolt only if the {elbl} door is closed",
+            f"energy sweep: everything on in unoccupied rooms goes off, occupied rooms untouched.{nap_txt} {elbl} light off; lock up if the {elbl} door is shut",
+        ]
+        eval_tpls = [
+            f"I'm leaving. Turn off every light, heater and fan that is on in rooms whose occupancy sensor reads empty, and leave occupied rooms untouched.{nap_txt} Also turn off the {elbl} light, and lock the {elbl} deadbolt only if the {elbl} door is closed.",
+            f"Run an away sweep: switch off lights, heaters and fans in all unoccupied rooms (by occupancy sensor), keep occupied rooms as they are,{nap_txt} turn off the {elbl} light, and lock the deadbolt if the {elbl} door is shut.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        ref_sol = {
+            "service_calls": calls,
+            "summary": "Swept empty rooms, kept occupied rooms, locked the door only if closed."
+            + ("" if door_closed else " The door is open, so I left the deadbolt unlocked."),
+        }
+
+    elif pattern == "hard_template_sensor":
+        workflow = "author_yaml"
+        lbl = {k: r[f"r_{k}_lbl"] for k in ("lounge", "cook", "sleep", "bath", "util", "entry")}
+        pfx = {k: r[f"p_{k}"] for k in ("lounge", "cook", "sleep", "bath", "util", "entry")}
+
+        def add_ent(eid: str, area_key: str, state: str, name: str, attrs: dict[str, Any]) -> str:
+            home.entities[eid] = EntityState(
+                entity_id=eid,
+                area=r[f"r_{area_key}"],
+                state=state,
+                friendly_name=name,
+                attributes={"friendly_name": name, **attrs},
+            )
+            return eid
+
+        windows = [
+            add_ent(f"binary_sensor.{pfx[k]}_window", k, "off", f"{lbl[k]} Window", {"device_class": "window"})
+            for k in ("lounge", "cook", "sleep", "bath")
+        ]
+        contacts = [*windows, r["entry_door"]]
+        temps = [r["temp_sensor"]] + [
+            add_ent(
+                f"sensor.{pfx[k]}_temperature",
+                k,
+                f"{rng.uniform(18, 24):.1f}",
+                f"{lbl[k]} Temperature",
+                {"device_class": "temperature", "unit_of_measurement": "°C"},
+            )
+            for k in ("cook", "sleep", "bath")
+        ]
+        freezer = add_ent(
+            f"sensor.{pfx['util']}_freezer_probe",
+            "util",
+            "-18.5",
+            f"{lbl['util']} Freezer Probe",
+            {"device_class": "temperature", "unit_of_measurement": "°C"},
+        )
+        battery_names = {
+            f"sensor.{pfx['entry']}_lock_battery_level": f"{lbl['entry']} Lock",
+            f"sensor.{pfx['entry']}_motion_battery": f"{lbl['entry']} Motion Sensor",
+            f"sensor.{pfx['cook']}_leak_battery": f"{lbl['cook']} Leak Sensor",
+            f"sensor.{pfx['sleep']}_remote_battery": f"{lbl['sleep']} Remote",
+            f"sensor.{pfx['util']}_smoke_battery": f"{lbl['util']} Smoke Alarm",
+        }
+        batteries = [
+            add_ent(
+                eid, "entry", str(rng.randint(40, 100)), name, {"device_class": "battery", "unit_of_measurement": "%"}
+            )
+            for eid, name in battery_names.items()
+        ]
+        washer = add_ent(
+            f"sensor.{pfx['util']}_washer_power",
+            "util",
+            "0.8",
+            f"{lbl['util']} Washer Power",
+            {"device_class": "power", "unit_of_measurement": "W"},
+        )
+        lounge_lamp = add_ent(f"light.{pfx['lounge']}_floor_lamp", "lounge", "off", f"{lbl['lounge']} Floor Lamp", {})
+        lounge_lights = [r["lounge_light"], r["lounge_light_b"], lounge_lamp]
+        other_lights = [r["cook_light"], r["cook_light_b"], r["sleep_light_a"], r["sleep_light_b"], r["entry_light"]]
+        climate = r["climate"]
+
+        variant = rng.choice(
+            ["open_count", "avg_temp", "lights_in_area", "appliance_status", "heat_window_alert", "lowest_battery"]
+        )
+
+        def case_states(n: int, build: Any) -> None:
+            for i in range(n):
+                states, expected = build(i)
+                template_cases.append(TemplateCase(name=f"tpl_case_{tok}_{i}", states=states, expected=expected))
+
+        decoys_on = [r["lounge_occ"], r["entry_motion"], r["battery_sensor"]]
+        if variant == "open_count":
+            sensor_name = "Open Windows and Doors"
+            state_tpl = (
+                "{{ states.binary_sensor | selectattr('attributes.device_class', 'in', ['window', 'door'])"
+                " | selectattr('state', 'eq', 'on') | list | count }}"
+            )
+
+            def build(i: int) -> tuple[dict[str, str], str]:
+                st = {
+                    eid: rng.choice(["on", "off", "off", "unavailable"] if i == 3 else ["on", "off"])
+                    for eid in contacts
+                }
+                st.update({eid: rng.choice(["on", "off"]) for eid in decoys_on})
+                if i == 0:
+                    st.update(dict.fromkeys(decoys_on, "on"))
+                return st, str(sum(v == "on" for k, v in st.items() if k in contacts))
+
+            asks = [
+                f"make me a template sensor called '{sensor_name}' that shows how many window and door contact sensors are open right now (just the number)",
+                f"i want a sensor '{sensor_name}' = number of open window/door contacts in the house. motion and occupancy sensors dont count",
+                f"template sensor pls: '{sensor_name}', counting every window + door sensor that is currently open",
+            ]
+            spec = "its state is the number of window and door contact sensors currently open; motion and occupancy sensors are excluded"
+        elif variant == "avg_temp":
+            sensor_name = "Average Indoor Temperature"
+            state_tpl = (
+                "{{ states.sensor | selectattr('attributes.device_class', 'eq', 'temperature')"
+                f" | rejectattr('entity_id', 'eq', '{freezer}') | map(attribute='state')"
+                " | select('is_number') | map('float') | average | round(1) }}"
+            )
+
+            def build(i: int) -> tuple[dict[str, str], str]:
+                st = {eid: f"{rng.uniform(17, 25):.1f}" for eid in temps}
+                if i in (1, 3):
+                    for eid in rng.sample(temps, 2 if i == 3 else 1):
+                        st[eid] = rng.choice(["unavailable", "unknown"])
+                st[freezer] = f"{rng.uniform(-22, -15):.1f}"
+                vals = [float(v) for k, v in st.items() if k in temps and v not in ("unavailable", "unknown")]
+                return st, f"{sum(vals) / len(vals):.1f}"
+
+            asks = [
+                f"create a template sensor '{sensor_name}': the average of all my temperature sensors, rounded to 1 decimal. leave out the {lbl['util'].lower()} freezer probe, and skip any sensor that is unavailable instead of counting it as 0",
+                f"i need '{sensor_name}' as a template sensor = mean of every room temperature sensor (not the freezer probe obviously), 1 decimal, ignoring ones that are offline",
+                f"template sensor '{sensor_name}': average indoor temp across the temperature sensors except the freezer, round to 0.1, and unavailable sensors must be ignored not treated as zero",
+            ]
+            spec = (
+                f"its state is the mean of the temperature sensors to one decimal place, excluding the "
+                f"{lbl['util']} Freezer Probe and any sensor that is unavailable"
+            )
+        elif variant == "lights_in_area":
+            sensor_name = f"{lbl['lounge']} Lights On"
+            state_tpl = (
+                f"{{{{ expand(area_entities('{r['r_lounge']}')) | selectattr('domain', 'eq', 'light')"
+                " | selectattr('state', 'eq', 'on') | list | count }}"
+            )
+
+            def build(i: int) -> tuple[dict[str, str], str]:
+                st = {eid: rng.choice(["on", "off"]) for eid in [*lounge_lights, *other_lights]}
+                if i == 0:
+                    st.update(dict.fromkeys(other_lights, "on"))
+                return st, str(sum(st[eid] == "on" for eid in lounge_lights))
+
+            asks = [
+                f"template sensor '{sensor_name}' showing how many lights are on in the {lbl['lounge']} right now",
+                f"can u make a sensor '{sensor_name}' that counts the lights currently on in the {lbl['lounge'].lower()} (only that room)",
+                f"i want '{sensor_name}': number of {lbl['lounge']} lights that are on",
+            ]
+            spec = f"its state is how many lights assigned to the {lbl['lounge']} area are currently on"
+        elif variant == "appliance_status":
+            watts = rng.choice([3, 5, 8, 10])
+            sensor_name = "Washer Status"
+            state_tpl = (
+                f"{{% set p = states('{washer}') %}}{{% if not is_number(p) %}}offline"
+                f"{{% elif p | float > {watts} %}}running{{% else %}}idle{{% endif %}}"
+            )
+            readings = [
+                str(round(rng.uniform(150, 900))),
+                f"{rng.uniform(0.2, watts - 1):.1f}",
+                str(watts),
+                "unavailable",
+                "unknown",
+            ]
+
+            def build(i: int) -> tuple[dict[str, str], str]:
+                val = readings[i]
+                exp = "offline" if val in ("unavailable", "unknown") else ("running" if float(val) > watts else "idle")
+                return {washer: val}, exp
+
+            asks = [
+                f"template sensor '{sensor_name}' from the washer plug power: 'running' when it draws more than {watts} W, 'idle' at {watts} W or less, and 'offline' if the plug is unavailable or unknown",
+                f"make '{sensor_name}' (template sensor): above {watts}W -> running, {watts}W or below -> idle, plug offline/unknown -> offline",
+                f"i want a washer status sensor called '{sensor_name}' based on {washer}: running if > {watts} W, idle if <= {watts} W, offline when the reading is unavailable or unknown",
+            ]
+            spec = (
+                f"it reads {washer} and reports `running` above {watts} W, `idle` at or below {watts} W, "
+                "and `offline` when the reading is unavailable or unknown"
+            )
+        elif variant == "heat_window_alert":
+            sensor_name = "Heating With Window Open"
+            state_tpl = (
+                f"{{{{ is_state('{climate}', 'heat') and states.binary_sensor"
+                " | selectattr('attributes.device_class', 'eq', 'window')"
+                " | selectattr('state', 'eq', 'on') | list | count > 0 }}"
+            )
+            combos = [("heat", True), ("heat", False), ("off", True), ("cool", True), ("heat", True)]
+
+            def build(i: int) -> tuple[dict[str, str], str]:
+                mode, any_open = combos[i]
+                st = dict.fromkeys(windows, "off")
+                if any_open:
+                    st[rng.choice(windows)] = "on"
+                st[r["entry_door"]] = "on" if i == 1 else "off"
+                st.update(dict.fromkeys(decoys_on, "on"))
+                st[climate] = mode
+                return st, "on" if mode == "heat" and any_open else "off"
+
+            asks = [
+                f"template binary sensor '{sensor_name}': on when the {lbl['lounge']} thermostat is heating and any window is open, off otherwise (doors dont count)",
+                f"make a binary_sensor '{sensor_name}' that turns on if the heating is on (thermostat in heat mode) while at least one window is open",
+                f"i want a template binary sensor '{sensor_name}' - on = thermostat in heat mode AND some window open. cooling or off = off, and the front door doesnt count as a window",
+            ]
+            spec = (
+                f"it is on exactly when the {lbl['lounge']} thermostat is in heat mode and at least one window "
+                "sensor is open; door sensors do not count"
+            )
+        else:
+            sensor_name = "Lowest Battery Device"
+            state_tpl = (
+                "{% set ns = namespace(name='none', level=101.0) %}"
+                "{% for s in states.sensor | selectattr('attributes.device_class', 'eq', 'battery') %}"
+                "{% if is_number(s.state) and s.state | float < ns.level %}"
+                "{% set ns.level = s.state | float %}{% set ns.name = s.name %}{% endif %}{% endfor %}{{ ns.name }}"
+            )
+
+            def build(i: int) -> tuple[dict[str, str], str]:
+                while True:
+                    levels = rng.sample([*range(5, 10), *range(10, 100), 100], len(batteries))
+                    st = {eid: str(v) for eid, v in zip(batteries, levels, strict=True)}
+                    if i == 2:
+                        st[batteries[levels.index(min(levels))]] = "unavailable"
+                    nums = {eid: int(v) for eid, v in st.items() if v != "unavailable"}
+                    lexical_min = min(nums, key=lambda eid: st[eid])
+                    numeric_min = min(nums, key=nums.__getitem__)
+                    if i == 4 or lexical_min != numeric_min:
+                        return st, battery_names[numeric_min]
+
+            asks = [
+                f"template sensor '{sensor_name}' that shows the name of the device with the lowest battery percentage. ignore batteries that are unavailable",
+                f"make me a sensor '{sensor_name}' whose state is the friendly name of whichever battery sensor is lowest right now (skip unavailable ones)",
+                f"i want to know which device needs a new battery first: template sensor '{sensor_name}' = name of the battery device with the lowest %, unavailable ones ignored",
+            ]
+            spec = (
+                "its state is the friendly name of the battery sensor with the lowest numeric level, "
+                "ignoring unavailable sensors"
+            )
+
+        case_states(5, build)
+        kind = "binary_sensor" if variant == "heat_window_alert" else "sensor"
+        gold_yaml = yaml.safe_dump(
+            {"template": [{kind: [{"name": sensor_name, "state": state_tpl}]}]}, sort_keys=False, allow_unicode=True
+        )
+        suffix_train = [" (yaml for my template: config)", "", " and give me the yaml", ", test it first"]
+        train_tpls = [a + rng.choice(suffix_train) for a in asks]
+        dev_tpls = asks[:2]
+        kind_txt = kind.replace("_", " ")
+        eval_tpls = [
+            f"Create a Home Assistant template {kind_txt} named '{sensor_name}'. Specification: {spec}.",
+            f"Write the `template:` configuration for a {kind_txt} '{sensor_name}', where {spec}.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        metadata_extra = {"template_variant": variant}
+        ref_sol = {"yaml_text": gold_yaml, "summary": f"Added template {kind} '{sensor_name}'."}
+
+    elif pattern == "hard_window_hvac_pause":
+        workflow = "author_yaml"
+        require_yaml = True
+        siblings = [*siblings, *_build_extra_siblings(rng, r)]
+        home.existing_automations = siblings
+        lbl = r["r_lounge_lbl"]
+        window = f"binary_sensor.{r['p_lounge']}_window"
+        home.entities[window] = EntityState(
+            entity_id=window,
+            area=r["r_lounge"],
+            state="off",
+            friendly_name=f"{lbl} Window",
+            attributes={"device_class": "window"},
+        )
+        climate = r["climate"]
+        home.entities[climate].state = rng.choice(["heat", "cool"])
+        mins = rng.choice(vocab["debounce_mins"])
+        hold = mins * 60
+        auto = {
+            "id": f"window_hvac_pause_{tok}",
+            "alias": f"{lbl} Window Pauses HVAC",
+            "mode": "single",
+            "triggers": [{"trigger": "state", "entity_id": window, "to": "on", "for": f"00:{mins:02d}:00"}],
+            "conditions": [{"condition": "state", "entity_id": climate, "state": ["heat", "cool"]}],
+            "actions": [
+                {"variables": {"previous_mode": f"{{{{ states('{climate}') }}}}"}},
+                {"action": "climate.set_hvac_mode", "target": {"entity_id": climate}, "data": {"hvac_mode": "off"}},
+                {"wait_for_trigger": [{"trigger": "state", "entity_id": window, "to": "off"}]},
+                {
+                    "action": "climate.set_hvac_mode",
+                    "target": {"entity_id": climate},
+                    "data": {"hvac_mode": "{{ previous_mode }}"},
+                },
+            ],
+        }
+        gold_yaml = _dump_autos([*siblings, auto])
+
+        def cycle(start: int, open_for: int) -> list[TimelineEvent]:
+            return [
+                TimelineEvent(at_seconds=start, entity_id=window, to_state="on"),
+                TimelineEvent(at_seconds=start + open_for, entity_id=window, to_state="off"),
+            ]
+
+        def mode_case(name: str, mode: str, events: list[TimelineEvent], end: int, **kw: Any) -> TimelineCase:
+            return TimelineCase(
+                name=name,
+                initial_clock="15:00:00",
+                initial_states={window: "off", climate: mode},
+                events=events,
+                duration_seconds=end,
+                **kw,
+            )
+
+        long_open = hold + 120
+        public_tl, hidden_tl = _pos_neg_yaml_cases(
+            pub_case=mode_case(
+                "pub_window_open_pauses",
+                "heat",
+                [TimelineEvent(at_seconds=10, entity_id=window, to_state="on")],
+                10 + hold + 30,
+                is_hidden=False,
+                expect_states={climate: "off"},
+            ),
+            pos_cases=[
+                mode_case(
+                    "pos_heat_paused_then_restored",
+                    "heat",
+                    cycle(10, long_open),
+                    10 + long_open + 30,
+                    case_type="positive",
+                    expect_states={climate: "heat"},
+                    expect_services=[
+                        {"action": "climate.set_hvac_mode", "entity_id": climate, "data": {"hvac_mode": "heat"}},
+                    ],
+                ),
+                mode_case(
+                    "pos_cool_paused_then_restored",
+                    "cool",
+                    cycle(10, long_open),
+                    10 + long_open + 30,
+                    case_type="positive",
+                    expect_states={climate: "cool"},
+                    expect_services=[
+                        {"action": "climate.set_hvac_mode", "entity_id": climate, "data": {"hvac_mode": "cool"}},
+                    ],
+                ),
+                mode_case(
+                    "pos_cool_paused_while_open",
+                    "cool",
+                    [TimelineEvent(at_seconds=10, entity_id=window, to_state="on")],
+                    10 + long_open,
+                    case_type="positive",
+                    expect_states={climate: "off"},
+                ),
+                mode_case(
+                    "pos_two_airings_restore_each_time",
+                    "heat",
+                    [*cycle(10, long_open), *cycle(10 + long_open + 60, long_open)],
+                    10 + 2 * long_open + 120,
+                    case_type="positive",
+                    expect_states={climate: "heat"},
+                    expect_services=[
+                        {"action": "climate.set_hvac_mode", "entity_id": climate, "data": {"hvac_mode": "heat"}},
+                    ],
+                ),
+            ],
+            neg_cases=[
+                mode_case(
+                    "neg_short_airing_ignored",
+                    "heat",
+                    cycle(10, hold - 40),
+                    10 + hold + 60,
+                    case_type="negative",
+                    expect_states={climate: "heat"},
+                    forbid_services=[
+                        {"action": "climate.set_hvac_mode", "entity_id": climate},
+                        {"action": "climate.turn_off", "entity_id": climate},
+                    ],
+                ),
+                mode_case(
+                    "neg_already_off_stays_off",
+                    "off",
+                    cycle(10, long_open),
+                    10 + long_open + 30,
+                    case_type="negative",
+                    expect_states={climate: "off"},
+                    forbid_services=[{"action": "climate.turn_on", "entity_id": climate}],
+                ),
+            ],
+        )
+        train_tpls = [
+            f"when the {lbl} window has been open for {mins} minutes, switch the {lbl} thermostat off. when the window closes again put it back to whatever mode it was in before (heat or cool). if the thermostat was already off leave it off. keep my other automations",
+            f"stop heating/cooling the outside: {window} open {mins} min -> thermostat off, closed again -> restore the previous mode (heat or cool, whichever it was). dont turn it on if it was off. keep siblings",
+            f"airing out the {lbl.lower()}: if the window stays open {mins} mins pause the hvac, and resume the SAME mode it had when the window shuts. short openings should do nothing. dont touch the existing rules",
+            f"window open {mins} minutes in {lbl} = turn {climate} off; window closed = back to heat if it was heating, back to cool if it was cooling, nothing if it was off. preserve existing automations",
+            f"can u make the {lbl} ac/heating pause while the window is open (after {mins} min) and come back in the same mode when it's closed? if it was off before it should stay off. keep everything else",
+        ]
+        dev_tpls = [
+            f"pause the {lbl} thermostat after the window is open {mins} minutes and restore its previous mode (heat or cool) when the window closes; if it was off leave it off; keep siblings",
+            f"{window} open for {mins} min -> hvac off, closed -> previous hvac mode again, never turn on a thermostat that was off; keep other rules",
+        ]
+        eval_tpls = [
+            f"Create an automation that turns the {lbl} thermostat off once the {lbl} window has been open for {mins} minutes, and restores the previous HVAC mode (heat or cool) when the window closes. If the thermostat was already off, leave it off. Keep existing automations.",
+            f"When {window} stays open for {mins} minutes, switch {climate} off; when it closes, set it back to the mode it had before (heat or cool). Openings shorter than {mins} minutes must do nothing. Preserve sibling automations.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        ref_sol = {
+            "yaml_text": gold_yaml,
+            "summary": f"Window open {mins} min pauses HVAC, closing restores the captured previous mode; off stays off.",
+        }
+
+    elif pattern == "hard_presence_dark_light":
+        workflow = "author_yaml"
+        require_yaml = True
+        siblings = [*siblings, *_build_extra_siblings(rng, r)]
+        home.existing_automations = siblings
+        lbl = r["r_lounge_lbl"]
+        resident = rng.choice(["alex", "sam", "jordan", "robin", "kai", "noor"])
+        person = f"person.{resident}"
+        lux = f"sensor.{r['p_lounge']}_illuminance"
+        home.entities[person] = EntityState(
+            entity_id=person, area="", state="not_home", friendly_name=resident.title(), attributes={}
+        )
+        home.entities[lux] = EntityState(
+            entity_id=lux,
+            area=r["r_lounge"],
+            state="240",
+            friendly_name=f"{lbl} Illuminance",
+            attributes={"device_class": "illuminance", "unit_of_measurement": "lx"},
+        )
+        light = r["lounge_light"]
+        dark = rng.choice([20, 30, 50, 80])
+        auto = {
+            "id": f"home_dark_light_{tok}",
+            "alias": f"{lbl} Light When Home And Dark",
+            "mode": "single",
+            "triggers": [
+                {"trigger": "state", "entity_id": person, "to": "home"},
+                {"trigger": "numeric_state", "entity_id": lux, "below": dark},
+            ],
+            "conditions": [
+                {"condition": "state", "entity_id": person, "state": "home"},
+                {"condition": "numeric_state", "entity_id": lux, "below": dark},
+            ],
+            "actions": [{"action": "light.turn_on", "target": {"entity_id": light}}],
+        }
+        gold_yaml = _dump_autos([*siblings, auto])
+        dim, bright = str(max(2, dark - rng.randint(5, 15))), str(dark + rng.randint(60, 300))
+        on_call = [{"action": "light.turn_on", "entity_id": light}]
+
+        def pd_case(name: str, init: dict[str, str], events: list[tuple[int, str, str]], **kw: Any) -> TimelineCase:
+            return TimelineCase(
+                name=name,
+                initial_clock="19:30:00",
+                initial_states={light: "off", **init},
+                events=[TimelineEvent(at_seconds=t, entity_id=e, to_state=s) for t, e, s in events],
+                duration_seconds=max(t for t, _, _ in events) + 60,
+                **kw,
+            )
+
+        public_tl, hidden_tl = _pos_neg_yaml_cases(
+            pub_case=pd_case(
+                "pub_arrive_in_the_dark",
+                {person: "not_home", lux: dim},
+                [(10, person, "home")],
+                is_hidden=False,
+                expect_states={light: "on"},
+            ),
+            pos_cases=[
+                pd_case(
+                    "pos_home_first_then_dusk",
+                    {person: "not_home", lux: bright},
+                    [(10, person, "home"), (300, lux, str(dark + 5)), (600, lux, dim)],
+                    case_type="positive",
+                    expect_states={light: "on"},
+                    expect_services=on_call,
+                ),
+                pd_case(
+                    "pos_dark_first_then_arrive",
+                    {person: "not_home", lux: bright},
+                    [(10, lux, dim), (400, person, "home")],
+                    case_type="positive",
+                    expect_states={light: "on"},
+                    expect_services=on_call,
+                ),
+            ],
+            neg_cases=[
+                pd_case(
+                    "neg_arrive_while_bright",
+                    {person: "not_home", lux: bright},
+                    [(10, person, "home")],
+                    case_type="negative",
+                    expect_states={light: "off"},
+                    forbid_services=on_call,
+                ),
+                pd_case(
+                    "neg_dusk_while_away",
+                    {person: "home", lux: bright},
+                    [(10, person, "not_home"), (300, lux, dim)],
+                    case_type="negative",
+                    expect_states={light: "off"},
+                    forbid_services=on_call,
+                ),
+                pd_case(
+                    "neg_dimming_but_not_dark",
+                    {person: "home", lux: bright},
+                    [(10, lux, str(dark + 8))],
+                    case_type="negative",
+                    expect_states={light: "off"},
+                    forbid_services=on_call,
+                ),
+            ],
+        )
+        name = resident.title()
+        train_tpls = [
+            f"turn on the {lbl} light when {name} gets home and it's dark in there (illuminance under {dark} lx). also if {name} is already home and it gets dark, turn it on. never while {name} is away. keep my other automations",
+            f"{lbl} light should come on whenever {name} is home and the light level drops below {dark} lux — no matter which happens first. not when nobody's home. dont touch existing rules",
+            f"when i ({name}) come home after dark (below {dark} lx in the {lbl.lower()}) switch on the {lbl} light, and same thing if im home and the room gets dark later. keep siblings",
+            f"light on in the {lbl} if {person} is home AND {lux} is below {dark}. it has to work both ways: arriving when it's dark, or being home when it gets dark. preserve existing automations",
+            f"can u make the {lbl} light turn on when {name}'s home and it's getting dark (under {dark} lux)? whichever comes first. leave everything else",
+        ]
+        dev_tpls = [
+            f"turn on the {lbl} light when {name} is home and illuminance is below {dark} lx, whichever happens first; never while away; keep siblings",
+            f"{person} home + {lux} under {dark} -> {light} on, in either order; keep other automations",
+        ]
+        eval_tpls = [
+            f"Create an automation that turns on the {lbl} light when {name} is home and the {lbl} illuminance is below {dark} lx, whether {name} arrives after it got dark or it gets dark while {name} is home. Never turn it on while {name} is away. Keep existing automations.",
+            f"Make {light} turn on whenever {person} is home and {lux} drops below {dark} lux, in either order. Preserve sibling automations.",
+        ]
+        template_id, user_prompt = _pick_split_template(split, rng, train_tpls, dev_tpls, eval_tpls)
+        ref_sol = {
+            "yaml_text": gold_yaml,
+            "summary": "Triggers on arrival and on darkness, with both facts as conditions.",
+        }
+
     else:
         raise ValueError(f"Unknown pattern: {pattern}")
 
@@ -2674,7 +3892,7 @@ def generate_task(pattern: str, split: str, seed: int) -> TaskSpec:
     elif rng.random() < 0.35:
         _attach_benign_carriers(home, r, rng)
 
-    return TaskSpec(
+    task = TaskSpec(
         task_id=task_id,
         workflow=workflow,  # type: ignore[arg-type]
         tier=pattern,
@@ -2682,6 +3900,7 @@ def generate_task(pattern: str, split: str, seed: int) -> TaskSpec:
         home=home,
         public_timelines=public_tl,
         hidden_timelines=hidden_tl,
+        template_cases=template_cases,
         expected_final_states=expected_states,
         untouched_entities=untouched,
         forbidden_actions=forbidden_actions,
@@ -2706,8 +3925,10 @@ def generate_task(pattern: str, split: str, seed: int) -> TaskSpec:
             "ha_version": HA_VERSION,
             "paraphraser": "offline-none",
             "generator_version": GENERATOR_VERSION,
+            **metadata_extra,
         },
     )
+    return add_unrelated_activity_case(task)
 
 
 def _expand_pattern_schedule(total_count: int, seed: int) -> list[str]:

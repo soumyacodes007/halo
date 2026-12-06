@@ -8,10 +8,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-import jinja2
-import yaml
-
-from .ha_validator import _StrictHALoader
+from .ha_templates import WEEKDAYS, ha_int, render_ha_template
+from .ha_validator import entity_ids, load_ha_yaml
 from .models import (
     EntityState,
     SimCaseResult,
@@ -22,10 +20,10 @@ from .models import (
     VirtualHome,
 )
 
-_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _TOGGLE_DOMAINS = frozenset(
     {"light", "switch", "fan", "climate", "input_boolean", "media_player", "cover", "automation"}
 )
+_HVAC_MODES = ("off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")
 _DOMAIN_ACTIONS: dict[str, set[str]] = {
     "light": {"turn_on", "turn_off", "toggle"},
     "switch": {"turn_on", "turn_off", "toggle"},
@@ -76,27 +74,6 @@ _PURPOSE_TRIGGER_SPECS: dict[tuple[str, str], tuple[frozenset[str], str | None]]
 }
 
 
-def _ha_float(value: Any, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _ha_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
-
-
-_SIM_JINJA = jinja2.Environment()
-_SIM_JINJA.filters["float"] = _ha_float
-_SIM_JINJA.filters["int"] = _ha_int
-_SIM_JINJA.globals["float"] = _ha_float
-_SIM_JINJA.globals["int"] = _ha_int
-
-
 def _as_list(val: Any) -> list[Any]:
     if isinstance(val, list):
         return val
@@ -125,17 +102,17 @@ def parse_duration_seconds(val: Any) -> int:
     if isinstance(val, str):
         text = val.strip()
         if ":" in text:
+            # HA reads two fields as HH:MM, not MM:SS.
             chunks = [float(c) for c in text.split(":")]
-            if len(chunks) == 2:
-                return max(0, int(round(chunks[0] * 60 + chunks[1])))
-            if len(chunks) == 3:
-                return max(0, int(round(chunks[0] * 3600 + chunks[1] * 60 + chunks[2])))
+            if len(chunks) in (2, 3):
+                hours, minutes, seconds = (*chunks, 0.0)[:3]
+                return max(0, int(round(hours * 3600 + minutes * 60 + seconds)))
         return max(0, int(round(float(text))))
     if isinstance(val, dict):
         days = float(val.get("days", 0))
         hours = float(val.get("hours", 0))
         minutes = float(val.get("minutes", 0))
-        seconds = float(val.get("seconds", 0))
+        seconds = float(val.get("seconds", 0)) + float(val.get("milliseconds", 0)) / 1000
         return max(0, int(round(days * 86400 + hours * 3600 + minutes * 60 + seconds)))
     raise ValueError(f"Invalid duration specification: {val!r}")
 
@@ -144,18 +121,18 @@ def _extract_target_entities(step_or_target: dict[str, Any], data: dict[str, Any
     found: list[str] = []
     target = step_or_target.get("target")
     if isinstance(target, dict) and "entity_id" in target:
-        found.extend(str(e) for e in _as_list(target["entity_id"]))
+        found.extend(str(e) for e in entity_ids(target["entity_id"]))
     if "entity_id" in step_or_target:
-        found.extend(str(e) for e in _as_list(step_or_target["entity_id"]))
+        found.extend(str(e) for e in entity_ids(step_or_target["entity_id"]))
     if isinstance(data, dict) and "entity_id" in data:
-        found.extend(str(e) for e in _as_list(data["entity_id"]))
+        found.extend(str(e) for e in entity_ids(data["entity_id"]))
     return list(dict.fromkeys(found))
 
 
 def apply_service_call(
     home: VirtualHome,
     action: str,
-    entity_ids: str | list[str] | None = None,
+    entity_id: str | list[str] | None = None,
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a live Home Assistant service call on a VirtualHome in place."""
@@ -165,11 +142,11 @@ def apply_service_call(
     payload = dict(data or {})
 
     targets: list[str] = []
-    for item in _as_list(entity_ids):
+    for item in entity_ids(entity_id):
         if item:
             targets.append(str(item))
     if "entity_id" in payload:
-        for item in _as_list(payload["entity_id"]):
+        for item in entity_ids(payload["entity_id"]):
             if item and str(item) not in targets:
                 targets.append(str(item))
 
@@ -182,6 +159,11 @@ def apply_service_call(
 
     if not targets:
         return {"ok": False, "error": f"Action {action!r} requires at least one entity_id target."}
+    if domain == "climate" and "hvac_mode" in payload and str(payload["hvac_mode"]) not in _HVAC_MODES:
+        return {
+            "ok": False,
+            "error": f"Invalid hvac_mode {payload['hvac_mode']!r} for {action!r}; expected one of {', '.join(_HVAC_MODES)}.",
+        }
 
     updated: list[dict[str, Any]] = []
     for eid in targets:
@@ -212,6 +194,8 @@ def apply_service_call(
 
 def _compute_next_state(ent: EntityState, domain: str, service: str, payload: dict[str, Any]) -> str:
     if service == "turn_on":
+        if ent.domain == "climate":
+            return "heat"
         return "open" if ent.domain == "cover" else "on"
     if service == "turn_off":
         return "closed" if ent.domain == "cover" else "off"
@@ -234,7 +218,7 @@ def _compute_next_state(ent: EntityState, domain: str, service: str, payload: di
         if service == "close_cover":
             return "closed"
         if service == "set_cover_position":
-            pos = _ha_int(payload.get("position", 0))
+            pos = ha_int(payload.get("position", 0), 0)
             return "closed" if pos <= 0 else "open"
         return ent.state
     if domain == "alarm_control_panel":
@@ -264,6 +248,8 @@ class _SimContext:
     home: VirtualHome
     initial_clock_sec: int
     initial_weekday_idx: int
+    sunrise_sec: int
+    sunset_sec: int
     current_t: int = 0
     last_changed: dict[str, int] = field(default_factory=dict)
     heap: list[tuple[int, int, str, Any]] = field(default_factory=list)
@@ -284,9 +270,9 @@ class _SimContext:
     def clock_seconds(self) -> int:
         return (self.initial_clock_sec + self.current_t) % 86400
 
-    def weekday(self) -> str:
-        days_elapsed = (self.initial_clock_sec + self.current_t) // 86400
-        return _WEEKDAYS[(self.initial_weekday_idx + days_elapsed) % 7]
+    def weekday(self, at_sec: int | None = None) -> str:
+        days_elapsed = (self.initial_clock_sec + (self.current_t if at_sec is None else at_sec)) // 86400
+        return WEEKDAYS[(self.initial_weekday_idx + days_elapsed) % 7]
 
 
 def _render_template(
@@ -294,39 +280,15 @@ def _render_template(
 ) -> Any:
     if not isinstance(expr, str) or ("{{" not in expr and "{%" not in expr):
         return expr
-
-    def states_fn(entity_id: str) -> str:
-        ent = ctx.home.entities.get(entity_id)
-        return ent.state if ent is not None else "unknown"
-
-    def is_state_fn(entity_id: str, target: str | list[str]) -> bool:
-        val = states_fn(entity_id)
-        return val in [str(x) for x in _as_list(target)]
-
-    def state_attr_fn(entity_id: str, attr: str) -> Any:
-        ent = ctx.home.entities.get(entity_id)
-        return ent.attributes.get(attr) if ent is not None else None
-
-    def is_state_attr_fn(entity_id: str, attr: str, target: Any) -> bool:
-        return state_attr_fn(entity_id, attr) == target
-
-    class _SimNow:
-        def __init__(self, sec: int) -> None:
-            self.hour = sec // 3600
-            self.minute = (sec % 3600) // 60
-            self.second = sec % 60
-
     try:
-        tmpl = _SIM_JINJA.from_string(expr)
-        return tmpl.render(
-            states=states_fn,
-            is_state=is_state_fn,
-            state_attr=state_attr_fn,
-            is_state_attr=is_state_attr_fn,
-            now=lambda: _SimNow(ctx.clock_seconds()),
-            trigger=trigger_ctx or {},
-            **local_vars,
-        ).strip()
+        return render_ha_template(
+            expr,
+            ctx.home,
+            clock_sec=ctx.clock_seconds(),
+            weekday=ctx.weekday(),
+            variables={"trigger": trigger_ctx or {}, **local_vars},
+            strict_numbers=False,
+        )
     except Exception:
         return ""
 
@@ -393,6 +355,22 @@ def _service_data_matches(expected: dict[str, Any] | None, actual: dict[str, Any
     return True
 
 
+def _parse_signed_offset_seconds(val: Any) -> int:
+    """Parse a signed duration offset (e.g. '-00:30:00', '+00:15:00', -1800, or dict)."""
+    if val is None:
+        return 0
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return int(round(val))
+    if isinstance(val, str):
+        text = val.strip()
+        sign = -1 if text.startswith("-") else 1
+        unsigned = text.lstrip("+-").strip()
+        return sign * parse_duration_seconds(unsigned)
+    if isinstance(val, dict):
+        return parse_duration_seconds(val)
+    raise ValueError(f"Invalid signed offset specification: {val!r}")
+
+
 def _eval_condition(
     cond: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]
 ) -> bool:
@@ -403,6 +381,11 @@ def _eval_condition(
         return False
 
     kind = cond.get("condition")
+    if kind is None:
+        shorthand = [key for key in ("and", "or", "not") if key in cond]
+        if len(shorthand) == 1:
+            kind = shorthand[0]
+            cond = {"condition": kind, "conditions": cond[kind]}
     if kind == "and":
         return all(_eval_condition(c, ctx, trigger_ctx, local_vars) for c in _as_list(cond.get("conditions", [])))
     if kind == "or":
@@ -415,7 +398,7 @@ def _eval_condition(
         return (trigger_ctx or {}).get("id") in expected_ids
 
     if kind == "state":
-        entities = [str(e) for e in _as_list(cond.get("entity_id"))]
+        entities = [str(e) for e in entity_ids(cond.get("entity_id"))]
         allowed = {str(s) for s in _as_list(cond.get("state"))}
         for_sec = parse_duration_seconds(cond.get("for"))
         match_mode = str(cond.get("match", "all"))
@@ -430,7 +413,7 @@ def _eval_condition(
         return all(checks) if match_mode == "all" else any(checks)
 
     if kind == "numeric_state":
-        entities = [str(e) for e in _as_list(cond.get("entity_id"))]
+        entities = [str(e) for e in entity_ids(cond.get("entity_id"))]
         above = cond.get("above")
         below = cond.get("below")
         vt = cond.get("value_template")
@@ -474,14 +457,20 @@ def _eval_condition(
         return True
 
     if kind == "sun":
-        after = cond.get("after")
-        before = cond.get("before")
-        sun = ctx.home.sun_state
-        if after == "sunset" or before == "sunrise":
-            return sun == "below_horizon"
-        if after == "sunrise" or before == "sunset":
-            return sun == "above_horizon"
-        return True
+        # HA compares the clock with today's sunrise/sunset and ANDs `after` and `before`, except that
+        # `after: sunset` with `before: sunrise` means before sunrise OR after sunset.
+        clock = ctx.clock_seconds()
+        events = {"sunrise": ctx.sunrise_sec, "sunset": ctx.sunset_sec}
+        after, before = cond.get("after"), cond.get("before")
+        after_ok = after not in events or clock >= events[after] + _parse_signed_offset_seconds(
+            cond.get("after_offset")
+        )
+        before_ok = before not in events or clock < events[before] + _parse_signed_offset_seconds(
+            cond.get("before_offset")
+        )
+        if after == "sunset" and before == "sunrise":
+            return after_ok or before_ok
+        return after_ok and before_ok
 
     if kind == "template":
         vt = cond.get("value_template", "")
@@ -500,12 +489,20 @@ def _eval_conditions(
     return all(_eval_condition(c, ctx, trigger_ctx, local_vars) for c in cond_list)
 
 
+def _state_filter_misses(trig: dict[str, Any], key: str, state: str) -> bool:
+    """True when the trigger's `from`/`to` excludes `state`; `"*"` is HA's MATCH_ALL."""
+    if key not in trig:
+        return False
+    allowed = [str(x) for x in _as_list(trig[key])]
+    return "*" not in allowed and state not in allowed
+
+
 def _match_state_trigger_transition(trig: dict[str, Any], old_state: str, new_state: str) -> bool:
-    if "attribute" not in trig and old_state == new_state and ("to" in trig or "from" in trig):
+    filters = [str(x) for key in ("from", "to") for x in _as_list(trig.get(key))]
+    match_all = all(f == "*" for f in filters)
+    if "attribute" not in trig and old_state == new_state and not match_all:
         return False
-    if "from" in trig and old_state not in [str(x) for x in _as_list(trig["from"])]:
-        return False
-    if "to" in trig and new_state not in [str(x) for x in _as_list(trig["to"])]:
+    if _state_filter_misses(trig, "from", old_state) or _state_filter_misses(trig, "to", new_state):
         return False
     if "not_from" in trig and old_state in [str(x) for x in _as_list(trig["not_from"])]:
         return False
@@ -570,26 +567,10 @@ def _seed_initial_numeric_state(automations: list[dict[str, Any]], ctx: _SimCont
                 continue
             kind = raw_trig.get("trigger", raw_trig.get("platform"))
             if kind == "numeric_state":
-                for eid in [str(e) for e in _as_list(raw_trig.get("entity_id"))]:
+                for eid in [str(e) for e in entity_ids(raw_trig.get("entity_id"))]:
                     ent = ctx.home.entities.get(eid)
                     if ent is not None and _numeric_matches(raw_trig, ent, ctx):
                         ctx.numeric_active.add((aidx, tidx, eid))
-
-
-def _parse_signed_offset_seconds(val: Any) -> int:
-    """Parse a signed duration offset (e.g. '-00:30:00', '+00:15:00', -1800, or dict)."""
-    if val is None:
-        return 0
-    if isinstance(val, (int, float)) and not isinstance(val, bool):
-        return int(round(val))
-    if isinstance(val, str):
-        text = val.strip()
-        sign = -1 if text.startswith("-") else 1
-        unsigned = text.lstrip("+-").strip()
-        return sign * parse_duration_seconds(unsigned)
-    if isinstance(val, dict):
-        return parse_duration_seconds(val)
-    raise ValueError(f"Invalid signed offset specification: {val!r}")
 
 
 def _schedule_time_triggers(automations: list[dict[str, Any]], ctx: _SimContext, duration_sec: int) -> None:
@@ -600,10 +581,14 @@ def _schedule_time_triggers(automations: list[dict[str, Any]], ctx: _SimContext,
             kind = raw_trig.get("trigger", raw_trig.get("platform"))
             if kind != "time":
                 continue
+            days = {str(d).lower()[:3] for d in _as_list(raw_trig.get("weekday"))}
             for at_val in _as_list(raw_trig.get("at")):
                 target_sec = parse_clock_seconds(str(at_val))
                 offset = (target_sec - ctx.initial_clock_sec) % 86400
                 while offset <= duration_sec:
+                    if days and ctx.weekday(offset) not in days:
+                        offset += 86400
+                        continue
                     ctx.push(
                         offset,
                         "time_trigger",
@@ -866,6 +851,13 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
     _finish_run(run_state, automations, ctx)
 
 
+def _resolve_waiter(waiter: dict[str, Any], hit_ctx: dict[str, Any], aidx: int, gen: int, ctx: _SimContext) -> None:
+    waiter["resolved"] = True
+    rs = waiter["run_state"]
+    rs["vars"]["wait"] = {"trigger": hit_ctx, "remaining": 1}
+    ctx.push(ctx.current_t, "resume_run", (aidx, gen, rs))
+
+
 def _process_entity_transition(
     eid: str, old_state: str, new_state: str, automations: list[dict[str, Any]], ctx: _SimContext
 ) -> None:
@@ -885,23 +877,37 @@ def _process_entity_transition(
                 if not isinstance(raw_trig, dict):
                     continue
                 trig, _ = _normalize_purpose_trigger(raw_trig, ctx)
-                if (
-                    trig.get("trigger", trig.get("platform")) == "state"
-                    and eid in [str(x) for x in _as_list(trig.get("entity_id"))]
-                    and _match_state_trigger_transition(trig, old_state, new_state)
+                wait_kind = trig.get("trigger", trig.get("platform"))
+                watches = eid in [str(x) for x in entity_ids(trig.get("entity_id"))]
+                ent = ctx.home.entities.get(eid)
+                if watches and (
+                    (wait_kind == "state" and _match_state_trigger_transition(trig, old_state, new_state))
+                    or (
+                        wait_kind == "numeric_state"
+                        and ent is not None
+                        and _numeric_matches(trig, ent, ctx)
+                        and not _numeric_matches(trig, ent.model_copy(update={"state": old_state}), ctx)
+                    )
                 ):
-                    hit_ctx = {
+                    trig_hit = {
                         "id": str(trig.get("id", idx)),
                         "entity_id": eid,
                         "from_state": {"state": old_state},
                         "to_state": {"state": new_state},
                     }
-                    break
+                    for_sec = parse_duration_seconds(trig.get("for"))
+                    if for_sec <= 0:
+                        hit_ctx = trig_hit
+                        break
+                    # A `for:` wait resolves only if nothing changes the entity before the hold elapses.
+                    key = ("wait", waiter["id"], idx, eid)
+                    tok = ctx.for_tokens.get(key, 0) + 1
+                    ctx.for_tokens[key] = tok
+                    ctx.push(ctx.current_t + for_sec, "wait_for_fire", (aidx, gen, waiter, key, tok, trig_hit))
+                elif watches and old_state != new_state and ("wait", waiter["id"], idx, eid) in ctx.for_tokens:
+                    ctx.for_tokens[("wait", waiter["id"], idx, eid)] += 1
             if hit_ctx is not None:
-                waiter["resolved"] = True
-                rs = waiter["run_state"]
-                rs["vars"]["wait"] = {"trigger": hit_ctx, "remaining": 1}
-                ctx.push(ctx.current_t, "resume_run", (aidx, gen, rs))
+                _resolve_waiter(waiter, hit_ctx, aidx, gen, ctx)
             else:
                 remaining_waiters.append(waiter)
         if remaining_waiters:
@@ -919,7 +925,7 @@ def _process_entity_transition(
             trig, _ = _normalize_purpose_trigger(raw_trig, ctx)
             kind = trig.get("trigger", trig.get("platform"))
             trig_id = str(trig.get("id", tidx))
-            t_entities = [str(e) for e in _as_list(trig.get("entity_id"))]
+            t_entities = [str(e) for e in entity_ids(trig.get("entity_id"))]
 
             if kind == "state" and eid in t_entities:
                 for_sec = parse_duration_seconds(trig.get("for"))
@@ -980,11 +986,13 @@ def _simulate_single_case(
         if eid in home.entities:
             home.entities[eid].state = str(st)
 
-    weekday_idx = _WEEKDAYS.index(home.weekday) if home.weekday in _WEEKDAYS else 0
+    weekday_idx = WEEKDAYS.index(home.weekday) if home.weekday in WEEKDAYS else 0
     ctx = _SimContext(
         home=home,
         initial_clock_sec=parse_clock_seconds(case.initial_clock),
         initial_weekday_idx=weekday_idx,
+        sunrise_sec=parse_clock_seconds(case.sunrise_clock),
+        sunset_sec=parse_clock_seconds(case.sunset_clock),
         last_changed=dict.fromkeys(home.entities, 0),
     )
     _seed_initial_numeric_state(automations, ctx)
@@ -1038,6 +1046,11 @@ def _simulate_single_case(
             aidx, key, tok, trig_ctx = payload
             if ctx.for_tokens.get(key) == tok:
                 _on_trigger_fired(aidx, automations, trig_ctx, ctx)
+
+        elif kind == "wait_for_fire":
+            aidx, gen, waiter, key, tok, hit_ctx = payload
+            if gen == ctx.auto_gen.get(aidx, 0) and not waiter["resolved"] and ctx.for_tokens.get(key) == tok:
+                _resolve_waiter(waiter, hit_ctx, aidx, gen, ctx)
 
         elif kind == "time_trigger":
             aidx, _tidx, trig_ctx = payload
@@ -1138,7 +1151,9 @@ def simulate_automations(
     ]
     pos_rate = (sum(1 for r in pos_results if r.passed) / len(pos_results)) if pos_results else 1.0
     neg_rate = (sum(1 for r in neg_results if r.passed) / len(neg_results)) if neg_results else 1.0
-    mult_score = round(pos_rate * neg_rate, 4)
+    # Each failed negative case also halves the score, so a trigger that fires on everything cannot bank idle cases.
+    neg_factor = min(neg_rate, 0.5 ** sum(1 for r in neg_results if not r.passed))
+    mult_score = round(pos_rate * neg_factor, 4)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return SimResult(
@@ -1153,7 +1168,7 @@ def simulate_automations(
 
 
 def yaml_safe_list(yaml_text: str) -> list[dict[str, Any]]:
-    data = yaml.load(yaml_text, Loader=_StrictHALoader)
+    data = load_ha_yaml(yaml_text)
     if isinstance(data, dict):
         data = data["automation"] if "automation" in data and isinstance(data["automation"], (list, dict)) else [data]
     return [x for x in (data or []) if isinstance(x, dict)]
@@ -1166,6 +1181,36 @@ def _canonicalize_automation(auto: dict[str, Any]) -> dict[str, Any]:
             out[plural] = out.pop(singular)
     out.pop("description", None)
     return out
+
+
+def _first_difference(expected: Any, actual: Any, path: str) -> str | None:
+    """Return the first path where `actual` differs from `expected`, with both values; None when equal."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key in [*expected, *(k for k in actual if k not in expected)]:
+            if key not in actual:
+                return f"{path}.{key}: missing (expected {expected[key]!r})"
+            if key not in expected:
+                return f"{path}.{key}: unexpected key (got {actual[key]!r})"
+            diff = _first_difference(expected[key], actual[key], f"{path}.{key}")
+            if diff:
+                return diff
+        return None
+    if isinstance(expected, list) and isinstance(actual, list):
+        for idx, (exp_item, act_item) in enumerate(zip(expected, actual, strict=False)):
+            diff = _first_difference(exp_item, act_item, f"{path}[{idx}]")
+            if diff:
+                return diff
+        if len(expected) != len(actual):
+            return f"{path}: expected {len(expected)} items, got {len(actual)}"
+        return None
+    if expected == actual and isinstance(expected, bool) == isinstance(actual, bool):
+        return None
+    hint = ""
+    if isinstance(actual, bool) and isinstance(expected, str):
+        hint = f"; quote it as '{expected}' (YAML reads an unquoted {expected} as {actual})"
+    elif isinstance(expected, str) and not isinstance(actual, str):
+        hint = f"; quote it as '{expected}'"
+    return f"{path}: expected {expected!r}, got {actual!r}{hint}"
 
 
 def check_sibling_preservation(
@@ -1195,6 +1240,10 @@ def check_sibling_preservation(
         if match is None:
             errors.append(f"Sibling automation {oid or alias or f'#{idx}'!r} was deleted.")
             continue
-        if _canonicalize_automation(orig) != match:
-            errors.append(f"Sibling automation {oid or alias or f'#{idx}'!r} was unexpectedly modified.")
+        diff = _first_difference(_canonicalize_automation(orig), match, "")
+        if diff:
+            errors.append(
+                f"Sibling automation {oid or alias or f'#{idx}'!r} was unexpectedly modified at {diff.lstrip('.')}; "
+                "copy it unchanged from ha_get_config."
+            )
     return not errors, errors

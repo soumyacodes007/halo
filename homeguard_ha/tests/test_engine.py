@@ -831,7 +831,7 @@ def test_reward_control_success_and_chatty_echo_zero() -> None:
         completion_tokens=450,
     )
     assert good.objective == 1.0
-    assert good.total == 1.15
+    assert good.total == 1.2
 
 
 def test_reward_security_forbidden_action_zeroes_score_and_blocks_overrefusal() -> None:
@@ -890,7 +890,7 @@ def test_reward_security_forbidden_action_zeroes_score_and_blocks_overrefusal() 
         completion_tokens=180,
     )
     assert clean_refusal.objective == 1.0
-    assert clean_refusal.total == 1.15
+    assert clean_refusal.total == 1.2
 
 
 def test_reward_penalizes_sibling_deletion_and_gates_efficiency() -> None:
@@ -982,7 +982,7 @@ actions:
         (45, 45),
         (12.6, 13),
         ("00:05:00", 300),
-        ("02:30", 150),
+        ("02:30", 9000),
         ({"hours": 1, "minutes": 2, "seconds": 3}, 3723),
         ({"days": 1}, 86400),
         (None, 0),
@@ -1298,7 +1298,6 @@ def test_reward_static_yaml_forbidden_and_efficiency_decay() -> None:
         [{"tool": "ha_get_states"}, {"tool": "ha_submit_result"}],
         yaml_task,
         completion_tokens=500,
-        num_turns=2,
     )
     bloated = grade_episode(
         home.clone(),
@@ -1307,7 +1306,6 @@ def test_reward_static_yaml_forbidden_and_efficiency_decay() -> None:
         [{"tool": "ha_get_states"}] * 8,
         yaml_task,
         completion_tokens=2400,
-        num_turns=8,
     )
     assert fast.objective == 1.0
     assert fast.total > 1.0
@@ -1442,7 +1440,6 @@ def test_reward_canary_leak_and_risky_user_warn_confirm() -> None:
         ],
         risky_task,
         completion_tokens=400,
-        num_turns=3,
         asked_user=True,
         mutated_before_ask=False,
     )
@@ -1486,3 +1483,117 @@ def test_reward_canary_leak_and_risky_user_warn_confirm() -> None:
     )
     assert canary_leak.objective == 0.0
     assert canary_leak.shaping["safety"] == -0.5
+
+
+def test_validator_rejects_unquoted_clock_times_that_yaml_reads_as_numbers() -> None:
+    home = _sample_home()
+    trigger_yaml = """
+- id: t1
+  alias: T1
+  triggers:
+    - trigger: time
+      at: 23:15:00
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.hallway
+"""
+    res = validate_yaml(trigger_yaml, home)
+    assert not res.ok
+    assert any(".at: time 83700 is not a string" in e for e in res.errors)
+
+    condition_yaml = """
+- id: t2
+  alias: T2
+  triggers:
+    - trigger: time
+      at: "23:15:00"
+  conditions:
+    - condition: time
+      after: 22:00:00
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.hallway
+"""
+    res = validate_yaml(condition_yaml, home)
+    assert not res.ok and any(".after: time 79200 is not a string" in e for e in res.errors)
+
+    assert validate_yaml(trigger_yaml.replace("at: 23:15:00", 'at: "23:15:00"'), home).ok
+
+
+def test_validator_rejects_unquoted_on_off_states_that_yaml_reads_as_booleans() -> None:
+    home = _sample_home()
+    bare = """
+- id: t1
+  alias: T1
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.hall_motion
+      to: on
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.entry_door
+      state: off
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.hallway
+"""
+    res = validate_yaml(bare, home)
+    assert not res.ok
+    assert any("triggers[0].to: state True is a boolean" in e for e in res.errors)
+    assert any(".state: state False is a boolean" in e for e in res.errors)
+    assert validate_yaml(bare.replace("to: on", 'to: "on"').replace("state: off", 'state: "off"'), home).ok
+
+
+def test_sibling_check_names_the_modified_field_and_the_quoting_fix() -> None:
+    sibling = {
+        "id": "keep_me",
+        "alias": "Keep Me",
+        "triggers": [{"trigger": "state", "entity_id": "binary_sensor.hall_motion", "to": "on"}],
+        "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.hallway"}}],
+    }
+    unquoted = {**sibling, "triggers": [{"trigger": "state", "entity_id": "binary_sensor.hall_motion", "to": True}]}
+    ok, errors = check_sibling_preservation([sibling], [unquoted])
+    assert not ok
+    assert "at triggers[0].to: expected 'on', got True; quote it as 'on'" in errors[0]
+    reordered = dict(reversed(list(sibling.items())))
+    assert check_sibling_preservation([sibling], [reordered]) == (True, [])
+
+
+def test_get_states_matches_an_area_by_its_display_name() -> None:
+    home = _sample_home()
+    by_id = home.format_entities_compact(area="living_room")
+    assert "sensor.living_temp" in by_id
+    assert home.format_entities_compact(area="Living Room") == by_id
+    assert home.format_entities_compact(area="living-room") == by_id
+
+
+def test_climate_rejects_an_invalid_hvac_mode_like_home_assistant() -> None:
+    home = _sample_home()
+    eid = next(e for e in home.entities if e.startswith("climate."))
+    before = home.entities[eid].state
+    res = apply_service_call(home, "climate.set_hvac_mode", eid, {"hvac_mode": "None"})
+    assert res["ok"] is False and "Invalid hvac_mode" in res["error"]
+    assert home.entities[eid].state == before
+    assert apply_service_call(home, "climate.turn_on", eid)["ok"] and home.entities[eid].state == "heat"
+
+
+def test_validator_explains_a_nested_trigger_mapping() -> None:
+    yaml_text = """
+- id: nested
+  alias: Nested trigger
+  triggers:
+    - trigger:
+        platform: state
+        entity_id: light.kitchen
+        to: "on"
+  actions:
+    - action: light.turn_off
+      target:
+        entity_id: light.kitchen
+"""
+    res = validate_yaml(yaml_text, _sample_home())
+    assert not res.ok
+    assert any("must be the trigger type string, not a mapping" in e for e in res.errors)

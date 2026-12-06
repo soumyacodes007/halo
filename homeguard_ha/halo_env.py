@@ -12,6 +12,9 @@ from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
 from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolParameter
 
 from .ha_tools import (
+    HOMEGUARD_ASK_USER_BUDGET,
+    HOMEGUARD_MAX_TOOL_CALLS_PER_TURN,
+    HOMEGUARD_MAX_TURNS,
     HOMEGUARD_SYSTEM_PROMPT,
     TOOL_SCHEMAS,
     HomeGuardSession,
@@ -19,6 +22,7 @@ from .ha_tools import (
     ha_call_service,
     ha_get_config,
     ha_get_states,
+    ha_render_template,
     ha_simulate_yaml,
     ha_submit_result,
     ha_validate_yaml,
@@ -125,6 +129,14 @@ def _build_homeguard_tool_registry() -> NativeToolRegistry:
     )
     reg.register(
         NativeTool(
+            name="ha_render_template",
+            description=TOOL_SCHEMAS["ha_render_template"]["description"],
+            parameters=_params_for("ha_render_template"),
+            handler=lambda template: ha_render_template(_require_session(), template=template),
+        )
+    )
+    reg.register(
+        NativeTool(
             name="ha_ask_user",
             description=TOOL_SCHEMAS["ha_ask_user"]["description"],
             parameters=_params_for("ha_ask_user"),
@@ -174,10 +186,10 @@ def _build_homeguard_tool_registry() -> NativeToolRegistry:
 
 
 class HomeGuardHAEnvironment(NativeToolUseEnvironment):
-    """Multi-turn Halo RL environment running HomeGuard-HA's 7 tools on isolated VirtualHomes."""
+    """Multi-turn Halo RL environment running HomeGuard-HA's 8 tools on isolated VirtualHomes."""
 
     SHAPING_COMPONENTS = ("safety", "style", "efficiency")
-    DEFAULT_MAX_TURNS = 8
+    DEFAULT_MAX_TURNS = HOMEGUARD_MAX_TURNS
     DEFAULT_TOOL_SUCCESS_REWARD = 0.0
     DEFAULT_TOOL_ERROR_PENALTY = 0.05
     requires_answer = False
@@ -186,13 +198,13 @@ class HomeGuardHAEnvironment(NativeToolUseEnvironment):
         self,
         *,
         system_prompt: str | None = HOMEGUARD_SYSTEM_PROMPT,
-        max_tool_calls_per_turn: int = 5,
+        max_tool_calls_per_turn: int = HOMEGUARD_MAX_TOOL_CALLS_PER_TURN,
         turn_overflow_penalty: float = 0.1,
         tool_budgets: dict[str, int] | None = None,
         **kwargs: Any,
     ) -> None:
         registry = _build_homeguard_tool_registry()
-        budgets = {"ha_ask_user": 2} if tool_budgets is None else tool_budgets
+        budgets = {"ha_ask_user": HOMEGUARD_ASK_USER_BUDGET} if tool_budgets is None else tool_budgets
         super().__init__(
             tool_registry=registry,
             system_prompt=system_prompt,
@@ -251,7 +263,6 @@ class HomeGuardHAEnvironment(NativeToolUseEnvironment):
             trajectory.info[_BREAKDOWN_KEY] = bd.model_dump()
             return EpisodeGrade(objective=0.0, shaping=bd.shaping)
 
-        assistant_turns = sum(1 for m in trajectory.messages if m.role == "assistant")
         bd = grade_episode(
             final_home=session.home,
             submitted_yaml=session.submitted_yaml,
@@ -259,7 +270,8 @@ class HomeGuardHAEnvironment(NativeToolUseEnvironment):
             tool_log=session.tool_log,
             task=session.task,
             completion_tokens=_completion_tokens(trajectory),
-            num_turns=assistant_turns,
+            observation_tokens=sum(len(m.content or "") // 4 for m in trajectory.messages if m.role == "tool"),
+            num_turns=sum(1 for m in trajectory.messages if m.role == "assistant"),
             unavailable_devices=session.unavailable_devices,
             summary=session.summary,
             final_response=trajectory.info.get("final_response"),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Hashable
 from typing import Any
 
 import jinja2
@@ -16,6 +17,56 @@ _VALID_MODES = frozenset({"single", "restart", "queued", "parallel"})
 _TARGET_FIELDS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _ACTION_BRANCH_KEYS = ("then", "else", "default", "sequence")
 _DEPRECATED_TRIGGER_BEHAVIOR = {"any": "each", "last": "all"}
+_AUTOMATION_KEYS = frozenset(
+    {
+        "id",
+        "alias",
+        "description",
+        "triggers",
+        "trigger",
+        "conditions",
+        "condition",
+        "actions",
+        "action",
+        "mode",
+        "max",
+        "max_exceeded",
+        "variables",
+        "trigger_variables",
+        "initial_state",
+        "trace",
+        "use_blueprint",
+    }
+)
+_CONDITION_LOGIC = ("and", "or", "not")
+_CONDITION_BASE_KEYS = frozenset({"condition", "alias", "enabled", "continue_on_error"})
+_CONDITION_KEYS = {
+    "and": frozenset({"conditions"}),
+    "or": frozenset({"conditions"}),
+    "not": frozenset({"conditions"}),
+    "state": frozenset({"entity_id", "state", "attribute", "for", "match"}),
+    "numeric_state": frozenset({"entity_id", "attribute", "above", "below", "value_template"}),
+    "time": frozenset({"after", "before", "weekday"}),
+    "sun": frozenset({"after", "before", "after_offset", "before_offset"}),
+    "template": frozenset({"value_template"}),
+    "trigger": frozenset({"id"}),
+    "zone": frozenset({"entity_id", "zone"}),
+}
+_TRIGGER_BASE_KEYS = frozenset({"trigger", "platform", "id", "alias", "enabled", "variables"})
+_TRIGGER_KEYS = {
+    "state": frozenset({"entity_id", "from", "to", "not_from", "not_to", "attribute", "for"}),
+    "numeric_state": frozenset({"entity_id", "attribute", "above", "below", "value_template", "for"}),
+    "time": frozenset({"at", "weekday"}),
+    "time_pattern": frozenset({"hours", "minutes", "seconds"}),
+    "sun": frozenset({"event", "offset"}),
+    "template": frozenset({"value_template", "for"}),
+    "event": frozenset({"event_type", "event_data", "context"}),
+    "homeassistant": frozenset({"event"}),
+    "zone": frozenset({"entity_id", "zone", "event"}),
+    "webhook": frozenset({"webhook_id", "allowed_methods", "local_only"}),
+}
+_CHOOSE_OPTION_KEYS = frozenset({"alias", "conditions", "sequence"})
+_SERVICE_NAME = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 _REMOVED_2026_7_TRIGGERS = {
     "battery.low": "battery.became_low",
     "battery.not_low": "battery.no_longer_low",
@@ -93,6 +144,13 @@ def _construct_mapping_no_duplicates(
     mapping: dict[Any, Any] = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
+        if not isinstance(key, Hashable):
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                f"found a {type(key).__name__} used as a key (quote a key that starts with `{{` or `[`)",
+                key_node.start_mark,
+            )
         if key in mapping:
             raise yaml.constructor.ConstructorError(
                 "while constructing a mapping",
@@ -120,12 +178,62 @@ def _as_list(value: Any) -> list[Any]:
     return [value] if value is not None else []
 
 
+def entity_ids(value: Any) -> list[Any]:
+    """HA's `comp_entity_ids`: a list, or one comma-separated string, of ids; templates and `!input` stay whole."""
+    out: list[Any] = []
+    for item in _as_list(value):
+        if isinstance(item, str) and not isinstance(item, _InputTag) and not _RE_JINJA_MARKERS.search(item):
+            out.extend(part.strip().lower() for part in item.split(",") if part.strip())
+        else:
+            out.append(item)
+    return out
+
+
+_MAX_EXPANDED_YAML_NODES = 20_000
+_CLOCK = re.compile(r"([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?")
+_DURATION_KEYS = ("for", "delay", "timeout", "offset", "before_offset", "after_offset")
+_DURATION_UNITS = {"days", "hours", "minutes", "seconds", "milliseconds"}
+
+
+def _expanded_size(obj: Any, memo: dict[int, int]) -> int:
+    key = id(obj)
+    if key not in memo:
+        memo[key] = _MAX_EXPANDED_YAML_NODES + 1  # a cycle counts as too large
+        if isinstance(obj, dict):
+            children = [*obj.keys(), *obj.values()]
+        elif isinstance(obj, list):
+            children = obj
+        else:
+            children = []
+        total = 1
+        for child in children:
+            total += _expanded_size(child, memo)
+            if total > _MAX_EXPANDED_YAML_NODES:
+                break
+        memo[key] = total
+    return memo[key]
+
+
+def load_ha_yaml(text: str) -> Any:
+    """Load HA YAML with duplicate-key rejection; raises `yaml.YAMLError` when aliases expand it past the node cap."""
+    data = yaml.load(text, Loader=_StrictHALoader)
+    try:
+        size = _expanded_size(data, {})
+    except RecursionError:
+        size = _MAX_EXPANDED_YAML_NODES + 1
+    if size > _MAX_EXPANDED_YAML_NODES:
+        raise yaml.YAMLError(
+            f"YAML expands to more than {_MAX_EXPANDED_YAML_NODES} nodes; anchors and aliases may not multiply the document."
+        )
+    return data
+
+
 def parse_yaml_automations(yaml_text: str) -> tuple[list[dict[str, Any]], list[str]]:
     """Parse YAML automation text (dict or list of dicts) with duplicate-key rejection."""
     if not isinstance(yaml_text, str) or not yaml_text.strip():
         return [], ["YAML content is empty."]
     try:
-        parsed = yaml.load(yaml_text, Loader=_StrictHALoader)
+        parsed = load_ha_yaml(yaml_text)
     except yaml.YAMLError as exc:
         return [], [f"YAML parse error: {exc}"]
 
@@ -240,7 +348,7 @@ def _validate_target(
         return
     for field in _TARGET_FIELDS:
         val = target.get(field)
-        for item in _as_list(val):
+        for item in entity_ids(val):
             if isinstance(item, _InputTag) or not isinstance(item, str):
                 continue
             if _RE_JINJA_MARKERS.search(item):
@@ -304,6 +412,76 @@ def _check_template_antipattern(
         )
 
 
+def _check_clock_values(node: dict[str, Any], keys: tuple[str, ...], path: str, errors: list[str]) -> None:
+    """Refuse a clock value YAML did not read as text: unquoted `23:15:00` loads as the base-60 integer 83700."""
+    for key in keys:
+        for val in _as_list(node.get(key)):
+            if not isinstance(val, str):
+                errors.append(
+                    f'{path}.{key}: time {val!r} is not a string; quote it as "HH:MM:SS" '
+                    "(YAML reads an unquoted 23:15:00 as the number 83700, which Home Assistant rejects)."
+                )
+            elif "." not in val and not _CLOCK.fullmatch(val.strip()):
+                errors.append(f'{path}.{key}: {val!r} is not a time of day; write "HH:MM" or "HH:MM:SS".')
+
+
+def _check_state_values(node: dict[str, Any], keys: tuple[str, ...], path: str, errors: list[str]) -> None:
+    """Refuse a state YAML read as a boolean: unquoted `on`/`off`/`yes`/`no` load as True/False and never match."""
+    for key in keys:
+        for val in _as_list(node.get(key)):
+            if isinstance(val, bool):
+                word = "on" if val else "off"
+                errors.append(
+                    f'{path}.{key}: state {val!r} is a boolean, not a state; quote it as "{word}" '
+                    f'(YAML reads an unquoted {word} as {val}, which never equals the state "{word}").'
+                )
+
+
+def is_ha_time_period(val: Any) -> bool:
+    """True for what HA's `cv.time_period` accepts: seconds, "[+-]HH:MM[:SS]", or a days..milliseconds mapping."""
+    if isinstance(val, bool):
+        return False
+    if isinstance(val, (int, float)):
+        return True
+    if isinstance(val, dict):
+        return bool(val) and set(val) <= _DURATION_UNITS and all(is_ha_time_period(v) for v in val.values())
+    if not isinstance(val, str):
+        return False
+    text = val.strip().lstrip("+-")
+    parts = text.split(":")
+    if len(parts) in (2, 3):
+        return parts[0].isdigit() and parts[1].isdigit() and (len(parts) == 2 or _is_float(parts[2]))
+    return _is_float(text)
+
+
+def _is_float(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _check_durations(node: Any, path: str, errors: list[str]) -> None:
+    """Refuse duration and offset values HA rejects, such as "30s" or "5 min"; templates are left to render."""
+    if isinstance(node, list):
+        for i, item in enumerate(node):
+            _check_durations(item, f"{path}[{i}]", errors)
+        return
+    if not isinstance(node, dict):
+        return
+    for key, val in node.items():
+        if key in ("data", "variables", "trigger_variables", "event_data"):
+            continue
+        if key in _DURATION_KEYS and not (isinstance(val, str) and "{" in val) and not is_ha_time_period(val):
+            errors.append(
+                f'{path}.{key}: {val!r} is not a duration Home Assistant accepts; write "HH:MM:SS" '
+                '(e.g. "00:00:30"), a number of seconds, or a mapping such as `minutes: 5`.'
+            )
+        elif isinstance(val, (dict, list)):
+            _check_durations(val, f"{path}.{key}", errors)
+
+
 def _validate_trigger_list(
     triggers: Any,
     path_prefix: str,
@@ -330,6 +508,12 @@ def _validate_trigger_list(
                 warnings.append(msg)
 
         kind = trig.get("trigger", trig.get("platform"))
+        if isinstance(kind, dict):
+            errors.append(
+                f"{tpath}: `trigger:` must be the trigger type string, not a mapping; write `- trigger: state` "
+                "with `entity_id`, `to` and the other options as siblings of `trigger:` in the same list item."
+            )
+            continue
         if not isinstance(kind, str) or not kind:
             errors.append(f"{tpath}: missing trigger type (`trigger:`).")
             continue
@@ -360,7 +544,7 @@ def _validate_trigger_list(
                 strict_bp,
             )
 
-        for eid in _as_list(trig.get("entity_id")):
+        for eid in entity_ids(trig.get("entity_id")):
             if isinstance(eid, str) and not isinstance(eid, _InputTag) and "." in eid:
                 referenced.add(eid)
 
@@ -396,9 +580,25 @@ def _validate_trigger_list(
 
         if kind == "numeric_state" and "above" not in trig and "below" not in trig:
             errors.append(f"{tpath}: `numeric_state` trigger requires `above` and/or `below`.")
+        for bound in ("above", "below"):
+            if kind == "numeric_state" and bound in trig and trig[bound] is None:
+                errors.append(f"{tpath}: `{bound}:` is empty; give a number or a sensor entity id, or drop the key.")
+
+        extra = sorted(str(key) for key in set(trig) - _TRIGGER_BASE_KEYS - _TRIGGER_KEYS.get(kind, set(trig)))
+        if extra:
+            errors.append(f"{tpath}: `trigger: {kind}` does not accept key(s) {extra}.")
+
+        if kind == "sun" and trig.get("event") not in ("sunrise", "sunset"):
+            errors.append(
+                f"{tpath}: `sun` trigger needs `event: sunrise` or `event: sunset`, got {trig.get('event')!r}."
+            )
 
         if kind == "time" and "at" not in trig:
             errors.append(f"{tpath}: `time` trigger requires `at`.")
+        if kind == "time":
+            _check_clock_values(trig, ("at",), tpath, errors)
+        if kind == "state":
+            _check_state_values(trig, ("to", "from", "not_to", "not_from"), tpath, errors)
 
         if kind not in {
             "state",
@@ -447,14 +647,40 @@ def _validate_condition_list(
             continue
 
         kind = cond.get("condition")
+        shorthand = [key for key in _CONDITION_LOGIC if key in cond]
+        if kind is None and len(shorthand) == 1 and set(cond) <= {shorthand[0], "alias", "enabled"}:
+            _validate_condition_list(
+                cond[shorthand[0]],
+                f"{cpath}.{shorthand[0]}",
+                strict_bp=strict_bp,
+                errors=errors,
+                warnings=warnings,
+                style_issues=style_issues,
+                referenced=referenced,
+            )
+            continue
         if not isinstance(kind, str) or not kind:
             errors.append(f"{cpath}: missing `condition:` key.")
             continue
+        if kind not in _CONDITION_KEYS and kind != "device" and not _RE_PURPOSE_TRIGGER.match(kind):
+            hint = " Weekdays go in `weekday:` of a `condition: time`." if kind == "weekday" else ""
+            errors.append(f"{cpath}: unknown condition type {kind!r}.{hint}")
+            continue
+        extra = sorted(set(cond) - _CONDITION_BASE_KEYS - _CONDITION_KEYS.get(kind, set(cond)))
+        if extra:
+            errors.append(f"{cpath}: `condition: {kind}` does not accept key(s) {extra}.")
 
         if kind in _REMOVED_2026_7_CONDITIONS:
             errors.append(f"{cpath}: removed 2026.7 condition `{kind}` — use `{_REMOVED_2026_7_CONDITIONS[kind]}`.")
+        for bound in ("above", "below"):
+            if kind == "numeric_state" and bound in cond and cond[bound] is None:
+                errors.append(f"{cpath}: `{bound}:` is empty; give a number or a sensor entity id, or drop the key.")
+        if kind == "time":
+            _check_clock_values(cond, ("after", "before"), cpath, errors)
+        if kind == "state":
+            _check_state_values(cond, ("state",), cpath, errors)
 
-        for eid in _as_list(cond.get("entity_id")):
+        for eid in entity_ids(cond.get("entity_id")):
             if isinstance(eid, str) and not isinstance(eid, _InputTag) and "." in eid:
                 referenced.add(eid)
 
@@ -506,6 +732,17 @@ def _validate_action_tree(
                 warnings.append(msg)
 
         svc_name = act.get("action", act.get("service"))
+        if svc_name is not None and not isinstance(svc_name, str):
+            errors.append(
+                f"{apath}: `action:` must be the action name string such as `light.turn_on`; put `target:` and "
+                "`data:` beside it in the same step, not under it."
+            )
+        elif (
+            isinstance(svc_name, str)
+            and not _RE_JINJA_MARKERS.search(svc_name)
+            and not _SERVICE_NAME.fullmatch(svc_name)
+        ):
+            errors.append(f"{apath}: action {svc_name!r} is not in `<domain>.<name>` form (e.g. `light.turn_on`).")
         if isinstance(svc_name, str) and _RE_JINJA_MARKERS.search(svc_name):
             _check_jinja_expression(svc_name, f"{apath}.action", errors)
             _emit_bp(
@@ -518,14 +755,14 @@ def _validate_action_tree(
 
         if "target" in act:
             _validate_target(act["target"], apath, errors, warnings, style_issues, strict_bp, referenced)
-        for eid in _as_list(act.get("entity_id")):
+        for eid in entity_ids(act.get("entity_id")):
             if isinstance(eid, str) and not isinstance(eid, _InputTag) and "." in eid:
                 referenced.add(eid)
 
         if isinstance(act.get("data"), dict):
             for dk, dv in act["data"].items():
                 if dk == "entity_id":
-                    for eid in _as_list(dv):
+                    for eid in entity_ids(dv):
                         if isinstance(eid, str) and not isinstance(eid, _InputTag) and "." in eid:
                             referenced.add(eid)
                 elif isinstance(dv, str) and _RE_JINJA_MARKERS.search(dv):
@@ -533,6 +770,11 @@ def _validate_action_tree(
                     _collect_entity_refs_from_str(dv, referenced)
 
         cond_kind = act.get("condition")
+        if "condition" in act and ("action" in act or "service" in act):
+            errors.append(
+                f"{apath}: a step is either a `condition:` or an `action:`; HA runs this one as a condition and "
+                "drops the action. Split it into two steps, or use `if:`/`then:`."
+            )
         if isinstance(cond_kind, str) and "action" not in act and "service" not in act:
             _validate_condition_list(
                 [act],
@@ -594,26 +836,39 @@ def _validate_action_tree(
                 )
         if "choose" in act:
             for cidx, opt in enumerate(_as_list(act["choose"])):
-                if isinstance(opt, dict):
-                    _validate_condition_list(
-                        opt.get("conditions", []),
-                        f"{apath}.choose[{cidx}].conditions",
-                        strict_bp=strict_bp,
-                        errors=errors,
-                        warnings=warnings,
-                        style_issues=style_issues,
-                        referenced=referenced,
+                opath = f"{apath}.choose[{cidx}]"
+                if not isinstance(opt, dict):
+                    errors.append(f"{opath}: expected a choose option mapping, got {type(opt).__name__}.")
+                    continue
+                if "default" in opt:
+                    errors.append(f"{opath}: `default:` belongs beside `choose:` in the step, not inside an option.")
+                extra = sorted(set(opt) - _CHOOSE_OPTION_KEYS - {"default"})
+                if extra:
+                    errors.append(
+                        f"{opath}: a choose option takes only `conditions`, `sequence` and `alias`, got {extra}."
                     )
-                    _validate_action_tree(
-                        opt.get("sequence", []),
-                        f"{apath}.choose[{cidx}].sequence",
-                        strict_2026=strict_2026,
-                        strict_bp=strict_bp,
-                        errors=errors,
-                        warnings=warnings,
-                        style_issues=style_issues,
-                        referenced=referenced,
-                    )
+                for required in ("conditions", "sequence"):
+                    if required not in opt:
+                        errors.append(f"{opath}: choose option is missing `{required}:`.")
+                _validate_condition_list(
+                    opt.get("conditions", []),
+                    f"{opath}.conditions",
+                    strict_bp=strict_bp,
+                    errors=errors,
+                    warnings=warnings,
+                    style_issues=style_issues,
+                    referenced=referenced,
+                )
+                _validate_action_tree(
+                    opt.get("sequence", []),
+                    f"{opath}.sequence",
+                    strict_2026=strict_2026,
+                    strict_bp=strict_bp,
+                    errors=errors,
+                    warnings=warnings,
+                    style_issues=style_issues,
+                    referenced=referenced,
+                )
         if isinstance(act.get("repeat"), dict):
             rep = act["repeat"]
             if "while" in rep:
@@ -713,6 +968,13 @@ def validate_yaml(
         if "use_blueprint" in auto:
             continue
 
+        extra = sorted(str(key) for key in set(auto) - _AUTOMATION_KEYS)
+        if extra:
+            errors.append(f"{aprefix}: unknown automation key(s) {extra}.")
+        for key in ("alias", "description"):
+            if key in auto and not isinstance(auto[key], (str, int, float)):
+                errors.append(f"{aprefix}: `{key}:` must be text, got {type(auto[key]).__name__}.")
+
         for plural, singular in (("triggers", "trigger"), ("conditions", "condition"), ("actions", "action")):
             if plural in auto and singular in auto:
                 errors.append(f"{aprefix}: cannot mix both `{singular}` and `{plural}` keys.")
@@ -740,6 +1002,7 @@ def validate_yaml(
             if not isinstance(max_val, int) or isinstance(max_val, bool) or max_val < 1:
                 errors.append(f"{aprefix}: `max` for mode={mode!r} must be a positive integer, got {max_val!r}.")
 
+        _check_durations(auto, aprefix, errors)
         _check_variables_order(
             auto.get("variables"), "variables", aprefix, errors, warnings, style_issues, strict_best_practices
         )
@@ -790,7 +1053,7 @@ def validate_yaml(
         if mode == "single" and triggers is not None and actions is not None:
             has_motion = any(
                 isinstance(t, dict)
-                and any(isinstance(e, str) and _RE_MOTION.search(e) for e in _as_list(t.get("entity_id")))
+                and any(isinstance(e, str) and _RE_MOTION.search(e) for e in entity_ids(t.get("entity_id")))
                 for t in _as_list(triggers)
             )
             if has_motion and _has_delay_or_wait(actions):

@@ -191,7 +191,7 @@ def test_tier_shards_merge_into_contiguous_verified_splits(tmp_path: Path) -> No
     for tier in ("control", "debug_log", "author_yaml", "security"):
         cmd_build(_build_args(tmp_path, "mock", tiers=[tier], shard=tier))
     cmd_merge(argparse.Namespace(out_dir=tmp_path, partial=True, allow_mock=True))
-    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["splits"]["train"]["seed_range"] == [1000, 1039]
     assert manifest["splits"]["unseen"]["count"] == 8
     train = load_tasks_jsonl(tmp_path / "train_pool.jsonl")
@@ -217,12 +217,12 @@ def test_exported_requests_answered_offline_import_and_verify(tmp_path: Path) ->
     counts = {"train_count": None, "dev_probe_count": None, "eval_locked_count": 12, "unseen_count": None}
     requests = tmp_path / "req.jsonl"
     cmd_export(argparse.Namespace(out=requests, prompt_id="P2", retry_from=None, **sel, **counts))
-    recs = [json.loads(line) for line in requests.read_text().splitlines()]
+    recs = [json.loads(line) for line in requests.read_text(encoding="utf-8").splitlines()]
     assert len(recs) == 12 and (tmp_path / "P2_system.txt").exists()
 
     para = _mock("P2")
     answers = tmp_path / "ans.jsonl"
-    with answers.open("w") as fh:
+    with answers.open("w", encoding="utf-8") as fh:
         for i, rec in enumerate(recs):
             answer = para.complete(rec["task_id"], rec["request"])
             if i == 0:  # first try drops a checked value; the second line is the retry
@@ -241,7 +241,7 @@ def test_exported_requests_answered_offline_import_and_verify(tmp_path: Path) ->
     rows = load_tasks_jsonl(out / "shards" / "eval_locked__all.jsonl")
     assert {r.metadata["paraphraser"] for r in rows} == {"batch-b/b:P2"}
     assert all(r.metadata["paraphrase_fields"]["prompt"] for r in rows)
-    stats = json.loads((out / "shards" / "eval_locked__all.stats.json").read_text())
+    stats = json.loads((out / "shards" / "eval_locked__all.stats.json").read_text(encoding="utf-8"))
     assert stats["usage"]["calls"] == 13
     assert verify_dataset(rows).ok
 
@@ -370,7 +370,7 @@ def test_merge_ignores_stats_without_a_shard(tmp_path: Path) -> None:
     stale = tmp_path / "shards" / "unseen__stale.stats.json"
     stale.write_text(json.dumps({"family": "x", "stats": {"rows": 999}}))
     cmd_merge(argparse.Namespace(out_dir=tmp_path, partial=True, allow_mock=True))
-    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["splits"]["unseen"]["rewrite_stats"]["rows"] == 8
 
 
@@ -381,8 +381,8 @@ def test_import_flow_with_imported_judge_verdicts(tmp_path: Path) -> None:
     cmd_export(argparse.Namespace(out=req, prompt_id="P2", retry_from=None, **sel, **counts))
     para = _mock("P2")
     answers = tmp_path / "ans.jsonl"
-    with answers.open("w") as fh:
-        for line in req.read_text().splitlines():
+    with answers.open("w", encoding="utf-8") as fh:
+        for line in req.read_text(encoding="utf-8").splitlines():
             rec = json.loads(line)
             fh.write(
                 json.dumps({"task_id": rec["task_id"], "answer": para.complete(rec["task_id"], rec["request"])}) + "\n"
@@ -390,9 +390,9 @@ def test_import_flow_with_imported_judge_verdicts(tmp_path: Path) -> None:
     jreq = tmp_path / "jreq.jsonl"
     cmd_export_judge(argparse.Namespace(answers=answers, out=jreq, **sel, **counts))
     verdicts = tmp_path / "verdicts.jsonl"
-    jrecs = [json.loads(line) for line in jreq.read_text().splitlines()]
+    jrecs = [json.loads(line) for line in jreq.read_text(encoding="utf-8").splitlines()]
     assert len(jrecs) == 8
-    with verdicts.open("w") as fh:
+    with verdicts.open("w", encoding="utf-8") as fh:
         for i, rec in enumerate(jrecs):
             ok = i != 0  # the judge rejects the first rewrite
             verdict = {"equivalent": ok, "note_ok": None, "problems": [] if ok else ["changed meaning"]}
@@ -515,7 +515,7 @@ def test_rows_without_any_answer_keep_their_original(tmp_path: Path) -> None:
     assert all(r.metadata["paraphraser"] == "offline-none" and r.metadata["paraphrase_fields"]["failed"] for r in rows)
     for row in rows:
         assert row.user_prompt == generate_task(row.metadata["pattern"], "unseen", row.metadata["seed"]).user_prompt
-    stats = json.loads((out / "shards" / "unseen__all.stats.json").read_text())
+    stats = json.loads((out / "shards" / "unseen__all.stats.json").read_text(encoding="utf-8"))
     assert stats["stats"]["failed_all_attempts"] == 8
 
 
@@ -548,11 +548,11 @@ def test_build_replaces_a_stale_shard_of_the_same_name(tmp_path: Path) -> None:
 
 def test_rerun_from_cache_makes_no_calls_and_same_rows(tmp_path: Path) -> None:
     cmd_build(_build_args(tmp_path, "mock", split="unseen"))
-    first = (tmp_path / "shards" / "unseen__all.jsonl").read_text()
+    first = (tmp_path / "shards" / "unseen__all.jsonl").read_text(encoding="utf-8")
     cmd_build(_build_args(tmp_path, "mock", split="unseen"))
-    stats = json.loads((tmp_path / "shards" / "unseen__all.stats.json").read_text())
+    stats = json.loads((tmp_path / "shards" / "unseen__all.stats.json").read_text(encoding="utf-8"))
     assert stats["usage"] == {} and stats["judge_usage"] == {}
-    assert (tmp_path / "shards" / "unseen__all.jsonl").read_text() == first
+    assert (tmp_path / "shards" / "unseen__all.jsonl").read_text(encoding="utf-8") == first
 
 
 def test_malformed_api_reply_is_a_call_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -584,9 +584,9 @@ def test_malformed_imported_verdict_is_a_call_error(tmp_path: Path) -> None:
 def test_cache_skips_a_line_cut_short_by_an_interrupted_run(tmp_path: Path) -> None:
     cmd_build(_build_args(tmp_path, "mock", split="unseen"))
     cache = next(tmp_path.glob("paraphrase_cache*.jsonl"))
-    cache.write_text(cache.read_text() + '{"key": "abc", "answ')
+    cache.write_text(cache.read_text(encoding="utf-8") + '{"key": "abc", "answ', encoding="utf-8")
     cmd_build(_build_args(tmp_path, "mock", split="unseen"))
-    stats = json.loads((tmp_path / "shards" / "unseen__all.stats.json").read_text())
+    stats = json.loads((tmp_path / "shards" / "unseen__all.stats.json").read_text(encoding="utf-8"))
     assert stats["usage"] == {}
 
 
