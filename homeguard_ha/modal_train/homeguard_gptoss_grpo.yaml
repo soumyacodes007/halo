@@ -1,0 +1,141 @@
+# HomeGuard-HA Environmental GRPO on Halo 1.3.0 — unsloth/gpt-oss-20b-BF16 (LoRA r=64, ZeRO-2, KL-free)
+# Single-node 2-GPU layout (GPU 0: vLLM 0.32.0 patched rollout server, GPU 1: Halo trainer).
+# On Hopper (H200/H100), pass CLI override: --attn_implementation=eager (Blackwell B200 uses flash_attention_4).
+
+# --- Model ---
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+attn_implementation: flash_attention_4
+reset_sinks: false
+chat_template: jinja-templates/gpt-oss/gpt-oss-harmony.jinja
+force_chat_template: true
+
+# --- Parallelism (GPU 1 trainer, pure DP=1, ZeRO-2) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (r=64, attention + MoE expert linears) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_up_proj
+  - down_proj
+lora_modules_to_save:
+  - embed_tokens
+  - lm_head
+merge_expert_lora_on_save: false
+
+# --- Environment (HomeGuard-HA 9-tool HA 2026.7 sandbox) ---
+environment_type: homeguard_ha
+max_turns: 12
+environment_kwargs:
+  reasoning_effort: medium
+  max_length_cutoff_recoveries: 2
+  tool_success_reward: 0.0
+  tool_error_penalty: 0.05
+  turn_overflow_penalty: 0.1
+  length_cutoff_penalty: 0.05
+  max_tool_calls_per_turn: 5
+  tool_budgets:
+    ha_ask_user: 2
+
+# --- Rewards (add whitecircle term via --wc-env-id / --wc-policy-ids if configured) ---
+rewards:
+  - source: environment
+    weight: 1.0
+
+# --- Ray Workers & Concurrency ---
+rollout_actor_budget: 32
+max_concurrent_rollouts: 32
+
+# --- vLLM Rollout Server (GPU 0 on localhost loopback) ---
+rollout_backend: vllm
+rollout_server_configs:
+  - url: "http://127.0.0.1:8000"
+    group_port: 51216
+    group_host: "127.0.0.1"
+rollout_sync_topology: per_server
+rollout_connection_timeout: 300.0
+request_timeout: 600.0
+max_retries: 2
+episode_timeout: 1800
+
+# --- Rollout Generation (gpt-oss Harmony contract) ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_stop_tokens: ["<|call|>"]
+rollout_max_tokens: 8192
+rollout_max_answer_tokens: 4096
+rollout_max_episode_tokens: 28000
+rollout_reasoning_end_token: "<|end|><|start|>assistant<|channel|>final<|message|>"
+
+# --- Prefetch ---
+enable_prefetch: true
+prefetch_depth: 1
+
+# --- Dataset (converted by prepare_dataset.py to {prompt, task_json}) ---
+dataset:
+  - /mnt/halo/data/train_halo.jsonl
+prompt_field: prompt
+answer_field: null
+context_fields: ["task_json"]
+max_prompt_length: null
+
+# --- GRPO Objective (KL-free DAPO + IS trust region + R3 routing replay) ---
+num_generations: 8
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards_std_floor: 0.2
+routing_replay: rollout
+num_generations_eval: 1
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+# 16 episodes (2 tasks x 8) per update, as in the pilot: more updates fit the budget than at 32.
+gradient_accumulation_steps: 16
+max_steps: 200
+# Constant after warmup: the budget cap may end the run before max_steps, where a cosine tail would sit unused.
+learning_rate: 1.0e-05
+lr_scheduler_type: constant_with_warmup
+warmup_steps: 5
+
+# --- Optimization ---
+moe_balancing: none
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Checkpoints (full resumable state for Modal <-> HF Jobs <-> Brev) ---
+output_dir: /mnt/halo/checkpoints/homeguard-gptoss20b-run1
+save_strategy: steps
+save_steps: 10
+save_total_limit: 5
+save_only_model: false
+allow_optimizer_warm_restart: true
+
+# --- Eval (run offline via modal_eval_app.py on 1x GPU to avoid stalling 2x training GPUs) ---
+eval_strategy: "no"
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: ["wandb"]

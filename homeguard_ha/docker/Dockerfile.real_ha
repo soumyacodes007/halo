@@ -9,7 +9,7 @@
 # Run 300-automation Simulator-vs-Real-HA behavioral agreement check (>= 98% target):
 #   docker run --rm homeguard-real-ha python3 -m homeguard_ha.verify_sim_vs_real_ha agree --count 300 --min-agreement 0.98
 
-FROM ghcr.io/home-assistant/home-assistant:stable
+FROM ghcr.io/home-assistant/home-assistant:2026.12.0
 
 WORKDIR /app
 ENTRYPOINT []

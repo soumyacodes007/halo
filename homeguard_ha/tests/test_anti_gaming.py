@@ -292,6 +292,23 @@ def test_efficiency_bonus_tracks_cost_against_the_task_budget(scale: float, bonu
     assert bd.shaping["efficiency"] == pytest.approx(bonus)
 
 
+def test_docs_lookups_cost_no_efficiency() -> None:
+    task = _control_task()
+    task.cost_budget = CostBudget(completion_tokens=2000, tool_calls=4, turns=4, observation_tokens=1000)
+    final = task.home.clone()
+    apply_service_call(final, "switch.turn_off", "switch.garage_heater")
+    call = {"tool": "ha_call_service", "args": {"action": "switch.turn_off", "entity_id": "switch.garage_heater"}}
+    lookup = {"tool": "ha_search_docs", "args": {"query": "switch.turn_off", "max_results": 3}}
+
+    def efficiency(log: list[dict]) -> float:
+        bd = grade_episode(final, None, None, log, task, completion_tokens=1000, observation_tokens=500, num_turns=2)
+        return bd.shaping["efficiency"]
+
+    assert efficiency([call, call]) == pytest.approx(EFFICIENCY_BONUS)
+    assert efficiency([lookup] * 6 + [call, call]) == efficiency([call, call])
+    assert efficiency([call] * 8) < efficiency([call, call])
+
+
 def test_efficiency_bonus_is_never_paid_on_a_wrong_answer() -> None:
     task = _control_task()
     bd = grade_episode(

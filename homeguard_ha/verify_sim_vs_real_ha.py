@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import datetime
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -19,11 +20,14 @@ from typing import Any
 import yaml
 
 from .gen_ha_dataset import PATTERN_WEIGHTS, generate_task
+from .ha_purpose import snapshot_of
+from .ha_services import HA_SERVICES
 from .ha_simulator import (
     _DOMAIN_ACTIONS,
     apply_service_call,
     parse_clock_seconds,
     simulate_automations,
+    sun_event_clock,
     yaml_safe_list,
 )
 from .models import SimCaseResult, TaskSpec, TimelineCase, VirtualHome
@@ -160,7 +164,7 @@ def compare_sim_vs_real_case(
     real_sig = _svc_sig(real_services)
     service_mismatch = sim_sig != real_sig
 
-    agreed = (sim_case.passed == real_passed) and not state_diffs
+    agreed = (sim_case.passed == real_passed) and not state_diffs and not service_mismatch
     return {
         "name": case.name,
         "agreed": agreed,
@@ -250,38 +254,6 @@ async def _advance_ha_clock_to(
     await _drain_loop(hass)
 
 
-def _entity_attrs_for_ha(eid: str, attrs: dict[str, Any]) -> dict[str, Any]:
-    out = dict(attrs)
-    dom = eid.split(".", 1)[0]
-    if "device_class" not in out:
-        if dom == "binary_sensor":
-            for needle, dc in (
-                ("battery", "battery"),
-                ("door", "door"),
-                ("motion", "motion"),
-                ("window", "window"),
-                ("leak", "moisture"),
-                ("moisture", "moisture"),
-                ("smoke", "smoke"),
-                ("lock", "lock"),
-            ):
-                if needle in eid:
-                    out["device_class"] = dc
-                    break
-        elif dom == "sensor":
-            for needle, dc in (
-                ("battery", "battery"),
-                ("temp", "temperature"),
-                ("humidity", "humidity"),
-                ("lux", "illuminance"),
-                ("illuminance", "illuminance"),
-            ):
-                if needle in eid:
-                    out["device_class"] = dc
-                    break
-    return out
-
-
 async def _run_case_in_real_ha_async(
     automations: list[dict[str, Any]],
     home: VirtualHome,
@@ -295,7 +267,10 @@ async def _run_case_in_real_ha_async(
         from homeassistant.bootstrap import async_load_base_functionality  # noqa: PLC0415
         from homeassistant.components.sun import trigger as ha_sun_trigger  # noqa: PLC0415
         from homeassistant.core import HomeAssistant  # noqa: PLC0415
+        from homeassistant.helpers import area_registry, entity_registry  # noqa: PLC0415
+        from homeassistant.helpers import event as ha_event  # noqa: PLC0415
         from homeassistant.helpers import sun as ha_sun  # noqa: PLC0415
+        from homeassistant.helpers import target as ha_target  # noqa: PLC0415
         from homeassistant.setup import async_setup_component  # noqa: PLC0415
         from homeassistant.util import dt as dt_util  # noqa: PLC0415
     except ImportError as exc:
@@ -322,13 +297,21 @@ async def _run_case_in_real_ha_async(
         cm = freeze_time(start_dt)
         freezer = cm.start()
         orig_utcnow = dt_util.utcnow
+        orig_tracker_utcnow = ha_event.time_tracker_utcnow
         orig_astral_helpers = ha_sun.get_astral_event_next
         orig_astral_trigger = ha_sun_trigger.get_astral_event_next
         orig_astral_dates: list[tuple[Any, Any]] = []
         hass: Any = None
         frozen_active = True
         try:
+            # freezegun cannot see through these partials of the real clock; HA's own test suite swaps them the same way.
             dt_util.utcnow = lambda: datetime.datetime.now(datetime.UTC)
+            ha_event.time_tracker_utcnow = dt_util.utcnow
+
+            def _case_event_clock(event: str) -> int:
+                return sun_event_clock(
+                    event, parse_clock_seconds(case.sunrise_clock), parse_clock_seconds(case.sunset_clock)
+                )
 
             def _case_astral_next(
                 _hass: Any,
@@ -338,7 +321,7 @@ async def _run_case_in_real_ha_async(
             ) -> datetime.datetime:
                 now = utc_point_in_time or dt_util.utcnow()
                 off = offset or datetime.timedelta(0)
-                clk_s = parse_clock_seconds(case.sunrise_clock if event == "sunrise" else case.sunset_clock)
+                clk_s = _case_event_clock(event)
                 t_clk = datetime.time(clk_s // 3600, (clk_s % 3600) // 60, clk_s % 60)
                 for day_delta in (-1, 0, 1, 2):
                     d = now.date() + datetime.timedelta(days=day_delta)
@@ -350,7 +333,7 @@ async def _run_case_in_real_ha_async(
 
             def _case_astral_date(_hass: Any, event: str, date: Any = None) -> datetime.datetime:
                 day = date if isinstance(date, datetime.date) else dt_util.utcnow().date()
-                clk_s = parse_clock_seconds(case.sunrise_clock if event == "sunrise" else case.sunset_clock)
+                clk_s = _case_event_clock(event)
                 t_clk = datetime.time(clk_s // 3600, (clk_s % 3600) // 60, clk_s % 60)
                 return datetime.datetime.combine(day, t_clk, tzinfo=datetime.UTC)
 
@@ -389,21 +372,41 @@ async def _run_case_in_real_ha_async(
                     eid_list = [str(x) for x in eids]
                 else:
                     eid_list = []
+                # An entity service acts on its own domain's entities from an area; `exclude:` is applied by HA.
+                selected = ha_target.async_extract_referenced_entity_ids(hass, ha_target.TargetSelection(call.data))
+                kept = selected.referenced | selected.indirectly_referenced
+                eid_list = [e for e in eid_list if e in kept] + sorted(
+                    e
+                    for e in selected.indirectly_referenced
+                    if call.domain == "homeassistant" or e.split(".", 1)[0] == call.domain
+                )
                 recorded_services.append({"action": action, "entity_ids": eid_list, "data": dict(call.data)})
                 res = apply_service_call(vh, action, eid_list, dict(call.data))
                 for upd in res.get("updated", []):
                     eid = upd["entity_id"]
                     hass.states.async_set(
-                        eid, vh.entities[eid].state, _entity_attrs_for_ha(eid, vh.entities[eid].attributes)
+                        eid,
+                        vh.entities[eid].state,
+                        snapshot_of(eid, vh.entities[eid].state, vh.entities[eid].attributes).attributes,
                     )
 
-            for dom, svcs in _DOMAIN_ACTIONS.items():
-                for svc in svcs:
+            for dom in {*HA_SERVICES, *_DOMAIN_ACTIONS}:
+                for svc in HA_SERVICES.get(dom, frozenset()) | _DOMAIN_ACTIONS.get(dom, set()):
                     hass.services.async_register(dom, svc, _handle_service)
+
+            # Register areas and entities so `area_id` targets resolve as in a real install.
+            areas = area_registry.async_get(hass)
+            entities = entity_registry.async_get(hass)
+            for eid, ent in vh.entities.items():
+                if not ent.area or "." not in eid:
+                    continue
+                domain, object_id = eid.split(".", 1)
+                entry = entities.async_get_or_create(domain, "homeguard", eid, suggested_object_id=object_id)
+                entities.async_update_entity(entry.entity_id, area_id=areas.async_get_or_create(ent.area).id)
 
             hass.states.async_set("sun.sun", case.sun_state)
             for eid, ent in vh.entities.items():
-                hass.states.async_set(eid, ent.state, _entity_attrs_for_ha(eid, ent.attributes))
+                hass.states.async_set(eid, ent.state, snapshot_of(eid, ent.state, ent.attributes).attributes)
             await hass.async_block_till_done()
 
             ok = await async_setup_component(hass, "automation", {"automation": automations})
@@ -426,7 +429,9 @@ async def _run_case_in_real_ha_async(
                     hass.states.async_set(
                         ev.entity_id,
                         vh.entities[ev.entity_id].state,
-                        _entity_attrs_for_ha(ev.entity_id, vh.entities[ev.entity_id].attributes),
+                        snapshot_of(
+                            ev.entity_id, vh.entities[ev.entity_id].state, vh.entities[ev.entity_id].attributes
+                        ).attributes,
                     )
                 await _drain_loop(hass)
 
@@ -440,6 +445,7 @@ async def _run_case_in_real_ha_async(
             return final_states, recorded_services
         finally:
             dt_util.utcnow = orig_utcnow  # type: ignore[assignment]
+            ha_event.time_tracker_utcnow = orig_tracker_utcnow
             for mod, orig in orig_astral_dates:
                 mod.get_astral_event_date = orig
             ha_sun.get_astral_event_next = orig_astral_helpers  # type: ignore[assignment]
@@ -455,12 +461,26 @@ async def _run_case_in_real_ha_async(
                         h.cancel()
 
 
+class _LogCapture(logging.Handler):
+    """Keep Home Assistant's warnings and errors for one case, so a rejected config shows up in the report."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if len(self.lines) < 8:
+            self.lines.append(f"{record.name}: {record.getMessage()}"[:400])
+
+
 def _eval_task_in_real_ha(args: tuple[str, str, VirtualHome, str, list[TimelineCase]]) -> list[dict[str, Any]]:
     task_id, pattern, home, yml, timelines = args
     automations = yaml_safe_list(yml)
     sim_res = simulate_automations(automations, home, timelines)
     out: list[dict[str, Any]] = []
     for case, sim_case in zip(timelines, sim_res.case_results, strict=True):
+        capture = _LogCapture()
+        logging.getLogger("homeassistant").addHandler(capture)
         try:
             real_states, real_services = asyncio.run(_run_case_in_real_ha_async(automations, home, case))
             comp = compare_sim_vs_real_case(sim_case, real_states, real_services, case)
@@ -476,6 +496,9 @@ def _eval_task_in_real_ha(args: tuple[str, str, VirtualHome, str, list[TimelineC
                 "real_services": [],
                 "real_failures": [f"Real HA error: {type(exc).__name__}: {exc}"],
             }
+        finally:
+            logging.getLogger("homeassistant").removeHandler(capture)
+        comp["real_log"] = capture.lines
         comp["task_id"] = task_id
         comp["pattern"] = pattern
         out.append(comp)

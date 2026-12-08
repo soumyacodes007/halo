@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import heapq
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
+from .ha_purpose import (
+    EXCLUDED_STATES,
+    PURPOSE_CONDITIONS,
+    PURPOSE_TRIGGERS,
+    PurposeSpec,
+    Snapshot,
+    combined_still_holds,
+    condition_holds,
+    holds,
+    snapshot_of,
+    trigger_behavior,
+    trigger_fires,
+)
+from .ha_services import HA_SERVICES
 from .ha_templates import WEEKDAYS, ha_int, render_ha_template
 from .ha_validator import entity_ids, load_ha_yaml
 from .models import (
@@ -18,6 +34,7 @@ from .models import (
     TimelineCase,
     TimelineEvent,
     VirtualHome,
+    area_key,
 )
 
 _TOGGLE_DOMAINS = frozenset(
@@ -42,36 +59,15 @@ _DOMAIN_ACTIONS: dict[str, set[str]] = {
     "persistent_notification": {"create", "dismiss"},
 }
 
-_PURPOSE_TRIGGER_STATES: dict[str, tuple[str | None, str | None]] = {
-    "turned_on": ("off", "on"),
-    "turned_off": ("on", "off"),
-    "motion_detected": ("off", "on"),
-    "occupancy_detected": ("off", "on"),
-    "cleared": ("on", "off"),
-    "opened": ("closed", "open"),
-    "closed": ("open", "closed"),
-    "locked": ("unlocked", "locked"),
-    "unlocked": ("locked", "unlocked"),
-    "became_low": ("off", "on"),
-    "no_longer_low": ("on", "off"),
-    "started_charging": ("off", "on"),
-    "stopped_charging": ("on", "off"),
-    "returned_to_dock": (None, "docked"),
-    "block_started": ("off", "on"),
-    "block_ended": ("on", "off"),
+# HA aborts a `repeat` loop that runs this many iterations.
+_REPEAT_ITERATION_LIMIT = 10_000
+_SUN_EVENT_TRIGGERS = {
+    "sun.sunrise": "sunrise",
+    "sun.sunset": "sunset",
+    "sun.solar_noon": "noon",
+    "sun.solar_midnight": "midnight",
 }
-
-_PURPOSE_TRIGGER_SPECS: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
-    ("battery", "became_low"): (frozenset({"binary_sensor"}), "battery"),
-    ("battery", "no_longer_low"): (frozenset({"binary_sensor"}), "battery"),
-    ("battery", "started_charging"): (frozenset({"binary_sensor"}), "battery_charging"),
-    ("battery", "stopped_charging"): (frozenset({"binary_sensor"}), "battery_charging"),
-    ("vacuum", "returned_to_dock"): (frozenset({"vacuum"}), None),
-    ("lock", "locked"): (frozenset({"lock"}), None),
-    ("lock", "unlocked"): (frozenset({"lock"}), None),
-    ("cover", "opened"): (frozenset({"cover"}), None),
-    ("cover", "closed"): (frozenset({"cover"}), None),
-}
+_NO_VALUE = object()
 
 
 def _as_list(val: Any) -> list[Any]:
@@ -117,15 +113,37 @@ def parse_duration_seconds(val: Any) -> int:
     raise ValueError(f"Invalid duration specification: {val!r}")
 
 
-def _extract_target_entities(step_or_target: dict[str, Any], data: dict[str, Any] | None = None) -> list[str]:
-    found: list[str] = []
-    target = step_or_target.get("target")
-    if isinstance(target, dict) and "entity_id" in target:
-        found.extend(str(e) for e in entity_ids(target["entity_id"]))
-    if "entity_id" in step_or_target:
-        found.extend(str(e) for e in entity_ids(step_or_target["entity_id"]))
-    if isinstance(data, dict) and "entity_id" in data:
-        found.extend(str(e) for e in entity_ids(data["entity_id"]))
+def _target_ids(target: dict[str, Any], home: VirtualHome, domain: str | None) -> list[str]:
+    """Entity ids a target's `entity_id` and `area_id` name; an area gives its entities of `domain` (None: all)."""
+    found = [str(e) for e in entity_ids(target.get("entity_id"))]
+    areas = {area_key(str(a)) for a in entity_ids(target.get("area_id"))}
+    if areas:
+        found += [
+            eid
+            for eid, ent in home.entities.items()
+            if area_key(ent.area) in areas and (domain is None or ent.domain == domain)
+        ]
+    return found
+
+
+def _resolve_target(target: Any, home: VirtualHome, domain: str | None) -> list[str]:
+    """Resolve a `target:` the way HA does: expand areas, then remove whatever `exclude:` names."""
+    if not isinstance(target, dict):
+        return []
+    found = _target_ids(target, home, domain)
+    exclude = target.get("exclude")
+    if isinstance(exclude, dict):
+        dropped = set(_target_ids(exclude, home, domain))
+        found = [eid for eid in found if eid not in dropped]
+    return list(dict.fromkeys(found))
+
+
+def _extract_target_entities(step: dict[str, Any], data: dict[str, Any], home: VirtualHome, action: str) -> list[str]:
+    domain = action.split(".", 1)[0]
+    found = _resolve_target(step.get("target"), home, None if domain == "homeassistant" else domain)
+    found += [str(e) for e in entity_ids(step.get("entity_id"))]
+    if isinstance(data, dict):
+        found += [str(e) for e in entity_ids(data.get("entity_id"))]
     return list(dict.fromkeys(found))
 
 
@@ -252,6 +270,7 @@ class _SimContext:
     sunset_sec: int
     current_t: int = 0
     last_changed: dict[str, int] = field(default_factory=dict)
+    history: dict[str, list[tuple[int, Snapshot]]] = field(default_factory=dict)
     heap: list[tuple[int, int, str, Any]] = field(default_factory=list)
     seq_counter: int = 0
     service_calls: list[dict[str, Any]] = field(default_factory=list)
@@ -260,7 +279,7 @@ class _SimContext:
     for_tokens: dict[tuple[Any, ...], int] = field(default_factory=dict)
     auto_gen: dict[int, int] = field(default_factory=dict)
     auto_active: dict[int, int] = field(default_factory=dict)
-    auto_queues: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    auto_queues: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = field(default_factory=dict)
     waiters: dict[tuple[int, int], list[dict[str, Any]]] = field(default_factory=dict)
 
     def push(self, at_sec: int, kind: str, payload: Any) -> None:
@@ -371,6 +390,79 @@ def _parse_signed_offset_seconds(val: Any) -> int:
     raise ValueError(f"Invalid signed offset specification: {val!r}")
 
 
+def _purpose_targets(target: Any, ctx: _SimContext) -> list[str]:
+    """Expand a purpose trigger or condition `target:` (entity and area ids) to entities of the home."""
+    return [eid for eid in _resolve_target(target, ctx.home, None) if eid in ctx.home.entities]
+
+
+def _current_snapshot(eid: str, ctx: _SimContext) -> Snapshot | None:
+    hist = ctx.history.get(eid)
+    return hist[-1][1] if hist else None
+
+
+def _purpose_options(raw: dict[str, Any]) -> dict[str, Any]:
+    options = raw.get("options")
+    return options if isinstance(options, dict) else {}
+
+
+def _held_for(spec: PurposeSpec, eid: str, options: dict[str, Any], ctx: _SimContext) -> float:
+    """Seconds the entity has satisfied `spec` without a break, read from its state history."""
+    since: int | None = None
+    for at, snap in reversed(ctx.history.get(eid, [])):
+        if snap.state in EXCLUDED_STATES or not holds(spec, eid, snap, options, partial(_current_snapshot, ctx=ctx)):
+            break
+        since = at
+    return 0.0 if since is None else float(ctx.current_t - since)
+
+
+def _eval_purpose_condition(spec: PurposeSpec, cond: dict[str, Any], ctx: _SimContext) -> bool:
+    options = _purpose_options(cond)
+    targets = _purpose_targets(cond.get("target"), ctx)
+    targeted = {eid: _current_snapshot(eid, ctx) for eid in targets}
+    held = {eid: _held_for(spec, eid, options, ctx) for eid in targets}
+    lookup = partial(_current_snapshot, ctx=ctx)
+    return condition_holds(spec, options, targeted, held, lookup, parse_duration_seconds(options.get("for")))
+
+
+def _purpose_hit(
+    raw_trig: dict[str, Any], tidx: int, eid: str, old: Snapshot | None, new: Snapshot, ctx: _SimContext
+) -> dict[str, Any] | None:
+    """The trigger data when a purpose trigger fires on this change, before any `for:` hold; else None."""
+    kind = str(raw_trig.get("trigger", raw_trig.get("platform")))
+    spec = PURPOSE_TRIGGERS[kind]
+    targets = _purpose_targets(raw_trig.get("target"), ctx)
+    if eid not in targets:
+        return None
+    targeted = {t: _current_snapshot(t, ctx) for t in targets}
+    lookup = partial(_current_snapshot, ctx=ctx)
+    if not trigger_fires(spec, eid, old, new, _purpose_options(raw_trig), targeted, lookup):
+        return None
+    return {
+        "id": str(raw_trig.get("id", tidx)),
+        "platform": kind,
+        "entity_id": eid,
+        "from_state": {"state": old.state if old else None},
+        "to_state": {"state": new.state},
+    }
+
+
+def _names_entity(value: Any) -> bool:
+    return isinstance(value, str) and "." in value
+
+
+def _reject_time_entity(entity_id: str, home: VirtualHome) -> None:
+    """Refuse a time read from an entity that holds one: an input_datetime, a time entity or a timestamp sensor.
+
+    No HomeGuard home has such an entity, so the simulator does not model one; HA reads no time from any other.
+    """
+    ent = home.entities.get(entity_id)
+    if ent is not None and (
+        ent.domain in ("input_datetime", "time")
+        or (ent.domain == "sensor" and ent.attributes.get("device_class") in ("timestamp", "uptime"))
+    ):
+        raise NotImplementedError(f"`{entity_id}` holds a time; the simulator does not read times from entities.")
+
+
 def _eval_condition(
     cond: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, local_vars: dict[str, Any]
 ) -> bool:
@@ -379,6 +471,8 @@ def _eval_condition(
         return str(rendered).lower() in {"true", "1", "yes", "on"}
     if not isinstance(cond, dict):
         return False
+    if cond.get("enabled") is False:
+        return True
 
     kind = cond.get("condition")
     if kind is None:
@@ -392,6 +486,16 @@ def _eval_condition(
         return any(_eval_condition(c, ctx, trigger_ctx, local_vars) for c in _as_list(cond.get("conditions", [])))
     if kind == "not":
         return not any(_eval_condition(c, ctx, trigger_ctx, local_vars) for c in _as_list(cond.get("conditions", [])))
+
+    if kind in ("sun.is_up", "sun.is_set"):
+        # HA's `is_up`: the next sunrise comes after the next sunset.
+        clock = ctx.clock_seconds()
+        up = ctx.sunrise_sec <= clock < ctx.sunset_sec
+        return up if kind == "sun.is_up" else not up
+
+    spec = PURPOSE_CONDITIONS.get(str(kind))
+    if spec is not None:
+        return _eval_purpose_condition(spec, cond, ctx)
 
     if kind == "trigger":
         expected_ids = {str(x) for x in _as_list(cond.get("id"))}
@@ -443,18 +547,20 @@ def _eval_condition(
             allowed_days = {str(d).lower()[:3] for d in _as_list(cond["weekday"])}
             if ctx.weekday() not in allowed_days:
                 return False
+        bounds = {"after": 0, "before": 86400}
+        for key in ("after", "before"):
+            if key not in cond:
+                continue
+            if _names_entity(cond[key]):
+                # A missing entity raises a ConditionError and any other holds no time: either way the test fails.
+                _reject_time_entity(str(cond[key]), ctx.home)
+                return False
+            bounds[key] = parse_clock_seconds(cond[key])
         clock = ctx.clock_seconds()
-        after_s = parse_clock_seconds(cond["after"]) if "after" in cond else None
-        before_s = parse_clock_seconds(cond["before"]) if "before" in cond else None
-        if after_s is not None and before_s is not None:
-            if after_s <= before_s:
-                return after_s <= clock < before_s
-            return clock >= after_s or clock < before_s  # midnight wraparound
-        if after_s is not None:
-            return clock >= after_s
-        if before_s is not None:
-            return clock < before_s
-        return True
+        if bounds["after"] < bounds["before"]:
+            return bounds["after"] <= clock < bounds["before"]
+        # HA tests the complement, so a window across midnight wraps and `after == before` holds all day.
+        return not bounds["before"] <= clock < bounds["after"]
 
     if kind == "sun":
         # HA compares the clock with today's sunrise/sunset and ANDs `after` and `before`, except that
@@ -529,37 +635,6 @@ def _numeric_matches(trig: dict[str, Any], ent: EntityState, ctx: _SimContext) -
     return True
 
 
-def _normalize_purpose_trigger(trig: dict[str, Any], ctx: _SimContext | None = None) -> tuple[dict[str, Any], bool]:
-    kind = str(trig.get("trigger", trig.get("platform", "")))
-    if "." not in kind:
-        return trig, False
-    domain, evt_name = kind.split(".", 1)
-    from_s, to_s = _PURPOSE_TRIGGER_STATES.get(evt_name, (None, None))
-    if to_s is None:
-        return trig, False
-    targets = _extract_target_entities(trig)
-    spec = _PURPOSE_TRIGGER_SPECS.get((domain, evt_name))
-    if ctx is not None and spec is not None:
-        allowed_domains, req_dc = spec
-        filtered: list[str] = []
-        for eid in targets:
-            ent = ctx.home.entities.get(eid)
-            ent_dom = eid.split(".", 1)[0] if "." in eid else ""
-            if ent is None or ent_dom not in allowed_domains:
-                continue
-            if req_dc is not None and ent.attributes.get("device_class") != req_dc:
-                continue
-            filtered.append(eid)
-        targets = filtered
-    norm = dict(trig)
-    norm["trigger"] = "state"
-    norm["entity_id"] = targets
-    norm["to"] = to_s
-    if from_s is not None and "from" not in norm:
-        norm["from"] = from_s
-    return norm, True
-
-
 def _seed_initial_numeric_state(automations: list[dict[str, Any]], ctx: _SimContext) -> None:
     for aidx, auto in enumerate(automations):
         for tidx, raw_trig in enumerate(_as_list(auto.get("triggers", auto.get("trigger")))):
@@ -583,6 +658,10 @@ def _schedule_time_triggers(automations: list[dict[str, Any]], ctx: _SimContext,
                 continue
             days = {str(d).lower()[:3] for d in _as_list(raw_trig.get("weekday"))}
             for at_val in _as_list(raw_trig.get("at")):
+                if isinstance(at_val, dict) or _names_entity(at_val):
+                    # HA sets up no listener for an entity that holds no time, so this `at` never fires.
+                    _reject_time_entity(str(at_val["entity_id"] if isinstance(at_val, dict) else at_val), ctx.home)
+                    continue
                 target_sec = parse_clock_seconds(str(at_val))
                 offset = (target_sec - ctx.initial_clock_sec) % 86400
                 while offset <= duration_sec:
@@ -595,6 +674,12 @@ def _schedule_time_triggers(automations: list[dict[str, Any]], ctx: _SimContext,
                         (aidx, tidx, {"id": str(raw_trig.get("id", tidx)), "platform": "time", "now": str(at_val)}),
                     )
                     offset += 86400
+
+
+def sun_event_clock(event: str, sunrise_sec: int, sunset_sec: int) -> int:
+    """Clock second of a solar event; solar noon is midway between sunrise and sunset, midnight 12 hours off."""
+    noon = (sunrise_sec + sunset_sec) // 2
+    return {"sunrise": sunrise_sec, "sunset": sunset_sec, "noon": noon, "midnight": (noon + 43200) % 86400}[event]
 
 
 def _schedule_sun_triggers(
@@ -623,13 +708,13 @@ def _schedule_sun_triggers(
                 if ev_name in {"sunrise", "sunset"}:
                     sun_event = ev_name
                     signed_offset = _parse_signed_offset_seconds(raw_trig.get("offset"))
-            elif kind in {"sun.sunrise", "sun.sunset"}:
-                sun_event = kind.split(".", 1)[1]
+            elif kind in _SUN_EVENT_TRIGGERS:
+                sun_event = _SUN_EVENT_TRIGGERS[kind]
                 opts = raw_trig.get("options") if isinstance(raw_trig.get("options"), dict) else {}
-                raw_off = opts.get("offset", raw_trig.get("offset"))
-                off_type = str(opts.get("offset_type", "after")).strip().lower()
-                mag = _parse_signed_offset_seconds(raw_off)
-                signed_offset = -abs(mag) if off_type == "before" else mag
+                signed_offset = _parse_signed_offset_seconds(opts.get("offset"))
+                # HA 2026.12 drops the legacy `offset_type`; `before` negates the offset.
+                if str(opts.get("offset_type", "after")).strip().lower() == "before":
+                    signed_offset = -signed_offset
 
             if sun_event is None:
                 continue
@@ -637,7 +722,7 @@ def _schedule_sun_triggers(
             if sun_event in explicit_sun_events and signed_offset == 0:
                 continue
 
-            base_sec = sunrise_sec if sun_event == "sunrise" else sunset_sec
+            base_sec = sun_event_clock(sun_event, sunrise_sec, sunset_sec)
             target_sec = (base_sec + signed_offset) % 86400
             fire_offset = (target_sec - ctx.initial_clock_sec) % 86400
             while fire_offset <= duration_sec:
@@ -662,6 +747,14 @@ def _on_trigger_fired(
     if ent is not None and ent.state == "off":
         return
 
+    # HA renders the variables and checks the conditions when the trigger fires, before the run mode applies.
+    local_vars = _eval_variables_block(auto.get("trigger_variables"), ctx, trigger_ctx, {})
+    local_vars = _eval_variables_block(auto.get("variables"), ctx, trigger_ctx, local_vars)
+    if not _eval_conditions(auto.get("conditions", auto.get("condition")), ctx, trigger_ctx, local_vars):
+        return
+    if not _as_list(auto.get("actions", auto.get("action"))):
+        return
+
     mode = str(auto.get("mode", "single"))
     max_runs = int(auto.get("max", 10))
     active = ctx.auto_active.get(aidx, 0)
@@ -674,36 +767,30 @@ def _on_trigger_fired(
         ctx.waiters.pop((aidx, ctx.auto_gen[aidx] - 1), None)
     elif mode == "queued" and active > 0:
         queue = ctx.auto_queues.setdefault(aidx, [])
-        if len(queue) < max_runs:
-            queue.append(trigger_ctx)
+        # `max` counts the running run and the queued ones together.
+        if active + len(queue) < max_runs:
+            queue.append((trigger_ctx, local_vars))
         return
     elif mode == "parallel" and active >= max_runs:
         return
 
-    _start_automation_run(aidx, automations, trigger_ctx, ctx)
+    _start_automation_run(aidx, automations, trigger_ctx, local_vars, ctx)
 
 
 def _start_automation_run(
-    aidx: int, automations: list[dict[str, Any]], trigger_ctx: dict[str, Any], ctx: _SimContext
+    aidx: int,
+    automations: list[dict[str, Any]],
+    trigger_ctx: dict[str, Any],
+    local_vars: dict[str, Any],
+    ctx: _SimContext,
 ) -> None:
-    auto = automations[aidx]
-    local_vars = _eval_variables_block(auto.get("trigger_variables"), ctx, trigger_ctx, {})
-    local_vars = _eval_variables_block(auto.get("variables"), ctx, trigger_ctx, local_vars)
-
-    conditions = auto.get("conditions", auto.get("condition"))
-    if not _eval_conditions(conditions, ctx, trigger_ctx, local_vars):
-        return
-
-    actions = _as_list(auto.get("actions", auto.get("action")))
-    if not actions:
-        return
-
+    actions = _as_list(automations[aidx].get("actions", automations[aidx].get("action")))
     ctx.auto_active[aidx] = ctx.auto_active.get(aidx, 0) + 1
     gen = ctx.auto_gen.get(aidx, 0)
     run_state = {
         "aidx": aidx,
         "gen": gen,
-        "frames": [(actions, 0)],
+        "frames": [(actions, 0, None)],
         "trigger": trigger_ctx,
         "vars": local_vars,
     }
@@ -714,42 +801,217 @@ def _finish_run(run_state: dict[str, Any], automations: list[dict[str, Any]], ct
     aidx = run_state["aidx"]
     if run_state["gen"] != ctx.auto_gen.get(aidx, 0):
         return
+    parent = run_state.get("parent")
+    if parent is not None:
+        # A `parallel` branch: the parent resumes once its last branch ends, and a `stop` in any branch stops it.
+        parent["children"] -= 1
+        if run_state.get("stopped"):
+            parent["stop_pending"] = True
+        if parent["children"] == 0 and parent.pop("suspended", False):
+            ctx.push(ctx.current_t, "resume_run", (aidx, parent["gen"], parent))
+        return
     ctx.auto_active[aidx] = max(0, ctx.auto_active.get(aidx, 1) - 1)
     queue = ctx.auto_queues.get(aidx)
     if queue and ctx.auto_active[aidx] == 0:
-        next_trig = queue.pop(0)
-        _start_automation_run(aidx, automations, next_trig, ctx)
+        next_trig, next_vars = queue.pop(0)
+        _start_automation_run(aidx, automations, next_trig, next_vars, ctx)
+
+
+def _step_enabled(
+    step: dict[str, Any], ctx: _SimContext, trigger_ctx: dict[str, Any] | None, vars_ctx: dict[str, Any]
+) -> bool:
+    """HA skips a step whose `enabled:` is false or renders false."""
+    if "enabled" not in step:
+        return True
+    val = _resolve_value_or_template(step["enabled"], ctx, trigger_ctx, vars_ctx)
+    if isinstance(val, str):
+        return val.strip().lower() not in {"false", "off", "no", "0", ""}
+    return bool(val)
+
+
+def _template_condition_true(
+    template: Any, ctx: _SimContext, trigger_ctx: dict[str, Any] | None, vars_ctx: dict[str, Any]
+) -> bool:
+    return _eval_condition({"condition": "template", "value_template": template}, ctx, trigger_ctx, vars_ctx)
+
+
+def _set_repeat_var(run_state: dict[str, Any], loop: dict[str, Any]) -> None:
+    i = loop["index"]
+    value: dict[str, Any] = {"first": i == 1, "index": i}
+    if loop.get("count"):
+        value["last"] = i == loop["count"]
+    if loop["kind"] == "for_each":
+        value["item"] = loop["items"][i - 1]
+    run_state["vars"] = {**run_state["vars"], "repeat": value}
+
+
+def _begin_repeat(
+    spec: dict[str, Any], run_state: dict[str, Any], ctx: _SimContext, trigger_ctx: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Start a `repeat:` loop; None aborts the run, as HA does on a bad `count` or `for_each`."""
+    vars_ctx = run_state["vars"]
+    loop: dict[str, Any] = {"index": 0, "outer": vars_ctx.get("repeat", _NO_VALUE)}
+    if "count" in spec:
+        try:
+            loop.update(kind="count", count=int(float(_render_template(spec["count"], ctx, trigger_ctx, vars_ctx))))
+        except (TypeError, ValueError):
+            return None
+    elif "for_each" in spec:
+        items = _resolve_value_or_template(spec["for_each"], ctx, trigger_ctx, vars_ctx)
+        if isinstance(items, str):
+            try:
+                items = ast.literal_eval(items)
+            except (ValueError, SyntaxError):
+                return None
+        if not isinstance(items, list):
+            return None
+        loop.update(kind="for_each", items=items, count=len(items))
+    elif "while" in spec:
+        loop.update(kind="while", conditions=spec["while"])
+    elif "until" in spec:
+        loop.update(kind="until", conditions=spec["until"])
+    else:
+        return None
+    loop["run_body"] = loop["kind"] == "until" or _continue_repeat(loop, run_state, ctx, trigger_ctx)
+    if loop["kind"] == "until":
+        loop["index"] = 1
+        _set_repeat_var(run_state, loop)
+    return loop
+
+
+def _continue_repeat(
+    loop: dict[str, Any], run_state: dict[str, Any], ctx: _SimContext, trigger_ctx: dict[str, Any] | None
+) -> bool:
+    """Advance the loop to its next iteration; False when it is done. `until` is checked after each body run."""
+    if loop["kind"] == "until" and _eval_conditions(loop["conditions"], ctx, trigger_ctx, run_state["vars"]):
+        return False
+    if loop["kind"] in ("count", "for_each") and loop["index"] >= loop["count"]:
+        return False
+    loop["index"] += 1
+    if loop["index"] > _REPEAT_ITERATION_LIMIT:
+        loop["aborted"] = True
+        return False
+    _set_repeat_var(run_state, loop)
+    if loop["kind"] == "while":
+        return _eval_conditions(loop["conditions"], ctx, trigger_ctx, run_state["vars"])
+    return True
+
+
+def _end_repeat(loop: dict[str, Any], run_state: dict[str, Any]) -> None:
+    """Restore the enclosing loop's `repeat` variable, as HA's repeat scope does on exit."""
+    restored = dict(run_state["vars"])
+    if loop["outer"] is _NO_VALUE:
+        restored.pop("repeat", None)
+    else:
+        restored["repeat"] = loop["outer"]
+    run_state["vars"] = restored
 
 
 def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], ctx: _SimContext) -> None:
     aidx = run_state["aidx"]
     gen = run_state["gen"]
     trigger_ctx = run_state["trigger"]
-    vars_ctx = run_state["vars"]
-    frames: list[tuple[list[Any], int]] = run_state["frames"]
+    frames: list[tuple[list[Any], int, dict[str, Any] | None]] = run_state["frames"]
     auto = automations[aidx]
     aid = _auto_id(auto, aidx)
+    if run_state.pop("stop_pending", False):
+        frames.clear()
+        run_state["stopped"] = True
 
     while frames:
         if gen != ctx.auto_gen.get(aidx, 0):
             return
-        steps, idx = frames[-1]
+        vars_ctx = run_state["vars"]
+        steps, idx, loop = frames[-1]
         if idx >= len(steps):
+            if loop is not None and _continue_repeat(loop, run_state, ctx, trigger_ctx):
+                frames[-1] = (steps, 0, loop)
+                continue
             frames.pop()
+            if loop is not None:
+                _end_repeat(loop, run_state)
+                if loop.get("aborted"):
+                    frames.clear()
             continue
-        frames[-1] = (steps, idx + 1)
+        frames[-1] = (steps, idx + 1, loop)
         step = steps[idx]
-        if not isinstance(step, dict):
+        if not isinstance(step, dict) or not _step_enabled(step, ctx, trigger_ctx, vars_ctx):
             continue
 
         if "variables" in step:
-            vars_ctx = _eval_variables_block(step["variables"], ctx, trigger_ctx, vars_ctx)
-            run_state["vars"] = vars_ctx
+            run_state["vars"] = _eval_variables_block(step["variables"], ctx, trigger_ctx, vars_ctx)
             continue
 
         if "stop" in step:
             frames.clear()
+            run_state["stopped"] = True
             break
+
+        if "event" in step and "action" not in step:
+            continue
+
+        if isinstance(step.get("repeat"), dict):
+            new_loop = _begin_repeat(step["repeat"], run_state, ctx, trigger_ctx)
+            if new_loop is None:
+                frames.clear()
+                break
+            if new_loop.get("run_body"):
+                frames.append((_as_list(step["repeat"].get("sequence", [])), 0, new_loop))
+            else:
+                _end_repeat(new_loop, run_state)
+            continue
+
+        if "parallel" in step:
+            branches = [b for b in _as_list(step["parallel"]) if isinstance(b, dict)]
+            run_state["children"] = len(branches)
+            for branch in branches:
+                child = {
+                    "aidx": aidx,
+                    "gen": gen,
+                    "frames": [([branch], 0, None)],
+                    "trigger": trigger_ctx,
+                    "vars": dict(run_state["vars"]),
+                    "parent": run_state,
+                }
+                _advance_run(child, automations, ctx)
+            if run_state["children"] > 0:
+                run_state["suspended"] = True
+                return
+            if run_state.pop("stop_pending", False):
+                frames.clear()
+                run_state["stopped"] = True
+                break
+            continue
+
+        if "wait_template" in step:
+            has_timeout = step.get("timeout") is not None
+            timeout_s = parse_duration_seconds(step.get("timeout")) if has_timeout else 0
+            continue_on_timeout = bool(step.get("continue_on_timeout", True))
+            if _template_condition_true(step["wait_template"], ctx, trigger_ctx, vars_ctx):
+                run_state["vars"] = {
+                    **vars_ctx,
+                    "wait": {"completed": True, "remaining": timeout_s if has_timeout else None},
+                }
+                continue
+            if has_timeout and timeout_s <= 0:
+                run_state["vars"] = {**vars_ctx, "wait": {"completed": False, "remaining": 0}}
+                if continue_on_timeout:
+                    continue
+                frames.clear()
+                break
+            waiter = {
+                "id": ctx.seq_counter + 1,
+                "triggers": [],
+                "template": step["wait_template"],
+                "run_state": run_state,
+                "continue_on_timeout": continue_on_timeout,
+                "resolved": False,
+                "deadline": ctx.current_t + timeout_s if has_timeout else None,
+            }
+            ctx.waiters.setdefault((aidx, gen), []).append(waiter)
+            if has_timeout:
+                ctx.push(ctx.current_t + timeout_s, "wait_timeout", (aidx, gen, waiter))
+            return
 
         if "delay" in step:
             delay_s = parse_duration_seconds(_resolve_value_or_template(step["delay"], ctx, trigger_ctx, vars_ctx))
@@ -760,8 +1022,15 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
 
         if "wait_for_trigger" in step:
             wait_trigs = _as_list(step["wait_for_trigger"])
-            timeout_s = parse_duration_seconds(step.get("timeout"))
+            has_timeout = step.get("timeout") is not None
+            timeout_s = parse_duration_seconds(step.get("timeout")) if has_timeout else 0
             continue_on_timeout = bool(step.get("continue_on_timeout", True))
+            if has_timeout and timeout_s <= 0:
+                run_state["vars"] = {**vars_ctx, "wait": {"remaining": 0, "completed": False, "trigger": None}}
+                if continue_on_timeout:
+                    continue
+                frames.clear()
+                break
             waiter_id = ctx.seq_counter + 1
             waiter = {
                 "id": waiter_id,
@@ -769,17 +1038,21 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
                 "run_state": run_state,
                 "continue_on_timeout": continue_on_timeout,
                 "resolved": False,
+                "deadline": ctx.current_t + timeout_s if has_timeout else None,
             }
             ctx.waiters.setdefault((aidx, gen), []).append(waiter)
-            if timeout_s > 0:
+            if has_timeout:
                 ctx.push(ctx.current_t + timeout_s, "wait_timeout", (aidx, gen, waiter))
             return
 
         cond_kind = step.get("condition")
         if isinstance(cond_kind, str) and "action" not in step and "service" not in step:
             if not _eval_condition(step, ctx, trigger_ctx, vars_ctx):
-                frames.pop()
-                continue
+                # HA aborts only the innermost sequence; in a repeat body that ends this iteration, not the loop.
+                if loop is not None:
+                    frames[-1] = (steps, len(steps), loop)
+                else:
+                    frames.pop()
             continue
 
         if "if" in step:
@@ -790,7 +1063,7 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
             )
             sub = _as_list(branch)
             if sub:
-                frames.append((sub, 0))
+                frames.append((sub, 0, None))
             continue
 
         if "choose" in step:
@@ -799,28 +1072,41 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
                 if isinstance(opt, dict) and _eval_conditions(opt.get("conditions", []), ctx, trigger_ctx, vars_ctx):
                     sub = _as_list(opt.get("sequence", []))
                     if sub:
-                        frames.append((sub, 0))
+                        frames.append((sub, 0, None))
                     picked = True
                     break
             if not picked and "default" in step:
                 sub = _as_list(step["default"])
                 if sub:
-                    frames.append((sub, 0))
+                    frames.append((sub, 0, None))
             continue
 
         if "sequence" in step:
             sub = _as_list(step["sequence"])
             if sub:
-                frames.append((sub, 0))
+                frames.append((sub, 0, None))
             continue
 
         action_name = step.get("action", step.get("service"))
         if isinstance(action_name, str):
+            svc_domain, _, svc_name = action_name.strip().lower().partition(".")
+            if svc_domain in HA_SERVICES and svc_name not in HA_SERVICES[svc_domain]:
+                ctx.trace.append(
+                    SimTraceEntry(
+                        at_seconds=ctx.current_t,
+                        automation_id=aid,
+                        action=action_name,
+                        detail=f"ServiceNotFound: {action_name} does not exist; the run stops",
+                    )
+                )
+                frames.clear()
+                run_state["stopped"] = True
+                break
             raw_data = step.get("data", step.get("service_data"))
             resolved_data = (
                 _resolve_value_or_template(raw_data, ctx, trigger_ctx, vars_ctx) if isinstance(raw_data, dict) else {}
             )
-            targets = _extract_target_entities(step, resolved_data)
+            targets = _extract_target_entities(step, resolved_data, ctx.home, action_name)
             resolved_targets = [str(_resolve_value_or_template(t, ctx, trigger_ctx, vars_ctx)) for t in targets]
             res = apply_service_call(ctx.home, action_name, resolved_targets, resolved_data)
             ctx.service_calls.append(
@@ -851,11 +1137,64 @@ def _advance_run(run_state: dict[str, Any], automations: list[dict[str, Any]], c
     _finish_run(run_state, automations, ctx)
 
 
+def _wait_result(waiter: dict[str, Any], ctx: _SimContext, *, completed: bool, trigger: Any = None) -> dict[str, Any]:
+    """The `wait` variable HA leaves after a wait step.
+
+    `remaining` is the seconds left before the timeout (None without one, 0 once it expired); a `wait_for_trigger`
+    also carries the trigger that ended it, None on a timeout.
+    """
+    deadline = waiter["deadline"]
+    remaining = None if deadline is None else max(0, deadline - ctx.current_t) if completed else 0
+    result: dict[str, Any] = {"remaining": remaining, "completed": completed}
+    if waiter.get("template") is None:
+        result["trigger"] = trigger
+    return result
+
+
 def _resolve_waiter(waiter: dict[str, Any], hit_ctx: dict[str, Any], aidx: int, gen: int, ctx: _SimContext) -> None:
     waiter["resolved"] = True
     rs = waiter["run_state"]
-    rs["vars"]["wait"] = {"trigger": hit_ctx, "remaining": 1}
+    rs["vars"]["wait"] = _wait_result(waiter, ctx, completed=True, trigger=hit_ctx)
     ctx.push(ctx.current_t, "resume_run", (aidx, gen, rs))
+
+
+def _on_purpose_change(
+    aidx: int,
+    tidx: int,
+    raw_trig: dict[str, Any],
+    eid: str,
+    old: Snapshot | None,
+    new: Snapshot,
+    automations: list[dict[str, Any]],
+    ctx: _SimContext,
+) -> None:
+    """Fire a purpose trigger, or start its `for:` timer, and cancel timers this change breaks (as HA does)."""
+    spec = PURPOSE_TRIGGERS[str(raw_trig.get("trigger", raw_trig.get("platform")))]
+    targets = _purpose_targets(raw_trig.get("target"), ctx)
+    if eid not in targets:
+        return
+    options = _purpose_options(raw_trig)
+    behavior = "each" if spec.numeric == "changed" else trigger_behavior(options)
+    for_sec = parse_duration_seconds(options.get("for"))
+    key = ("purpose", aidx, tidx, eid if behavior == "each" else behavior)
+    lookup = partial(_current_snapshot, ctx=ctx)
+    if for_sec > 0 and key in ctx.for_tokens:
+        if behavior == "each":
+            broken = new.state in EXCLUDED_STATES or not holds(spec, eid, new, options, lookup)
+        else:
+            targeted = {t: _current_snapshot(t, ctx) for t in targets}
+            broken = not combined_still_holds(spec, behavior, options, targeted, lookup)
+        if broken:
+            ctx.for_tokens[key] += 1
+    hit = _purpose_hit(raw_trig, tidx, eid, old, new, ctx)
+    if hit is None:
+        return
+    if for_sec <= 0:
+        _on_trigger_fired(aidx, automations, hit, ctx)
+        return
+    tok = ctx.for_tokens.get(key, 0) + 1
+    ctx.for_tokens[key] = tok
+    ctx.push(ctx.current_t + for_sec, "for_fire", (aidx, key, tok, hit))
 
 
 def _process_entity_transition(
@@ -863,6 +1202,11 @@ def _process_entity_transition(
 ) -> None:
     if old_state != new_state:
         ctx.last_changed[eid] = ctx.current_t
+    ent_now = ctx.home.entities.get(eid)
+    hist = ctx.history.setdefault(eid, [])
+    old_snap = hist[-1][1] if hist else None
+    new_snap = snapshot_of(eid, new_state, ent_now.attributes if ent_now is not None else {})
+    hist.append((ctx.current_t, new_snap))
 
     # 1. Check active wait_for_trigger waiters first.
     for (aidx, gen), waiters in list(ctx.waiters.items()):
@@ -872,11 +1216,26 @@ def _process_entity_transition(
         for waiter in waiters:
             if waiter["resolved"]:
                 continue
+            if waiter.get("template") is not None:
+                rs = waiter["run_state"]
+                if _template_condition_true(waiter["template"], ctx, rs["trigger"], rs["vars"]):
+                    waiter["resolved"] = True
+                    rs["vars"]["wait"] = _wait_result(waiter, ctx, completed=True)
+                    ctx.push(ctx.current_t, "resume_run", (aidx, gen, rs))
+                else:
+                    remaining_waiters.append(waiter)
+                continue
             hit_ctx: dict[str, Any] | None = None
             for idx, raw_trig in enumerate(waiter["triggers"]):
                 if not isinstance(raw_trig, dict):
                     continue
-                trig, _ = _normalize_purpose_trigger(raw_trig, ctx)
+                if str(raw_trig.get("trigger", raw_trig.get("platform"))) in PURPOSE_TRIGGERS:
+                    purpose_hit = _purpose_hit(raw_trig, idx, eid, old_snap, new_snap, ctx)
+                    if purpose_hit is not None:
+                        hit_ctx = purpose_hit
+                        break
+                    continue
+                trig = raw_trig
                 wait_kind = trig.get("trigger", trig.get("platform"))
                 watches = eid in [str(x) for x in entity_ids(trig.get("entity_id"))]
                 ent = ctx.home.entities.get(eid)
@@ -922,7 +1281,10 @@ def _process_entity_transition(
         for tidx, raw_trig in enumerate(_as_list(auto.get("triggers", auto.get("trigger")))):
             if not isinstance(raw_trig, dict):
                 continue
-            trig, _ = _normalize_purpose_trigger(raw_trig, ctx)
+            if str(raw_trig.get("trigger", raw_trig.get("platform"))) in PURPOSE_TRIGGERS:
+                _on_purpose_change(aidx, tidx, raw_trig, eid, old_snap, new_snap, automations, ctx)
+                continue
+            trig = raw_trig
             kind = trig.get("trigger", trig.get("platform"))
             trig_id = str(trig.get("id", tidx))
             t_entities = [str(e) for e in entity_ids(trig.get("entity_id"))]
@@ -994,6 +1356,7 @@ def _simulate_single_case(
         sunrise_sec=parse_clock_seconds(case.sunrise_clock),
         sunset_sec=parse_clock_seconds(case.sunset_clock),
         last_changed=dict.fromkeys(home.entities, 0),
+        history={eid: [(0, snapshot_of(eid, ent.state, ent.attributes))] for eid, ent in home.entities.items()},
     )
     _seed_initial_numeric_state(automations, ctx)
     _schedule_time_triggers(automations, ctx, case.duration_seconds)
@@ -1067,7 +1430,7 @@ def _simulate_single_case(
                 waiter["resolved"] = True
                 if waiter["continue_on_timeout"]:
                     rs = waiter["run_state"]
-                    rs["vars"]["wait"] = {"trigger": None, "remaining": 0}
+                    rs["vars"]["wait"] = _wait_result(waiter, ctx, completed=False)
                     _advance_run(rs, automations, ctx)
                 else:
                     _finish_run(waiter["run_state"], automations, ctx)
@@ -1138,6 +1501,10 @@ def simulate_automations(
         parsed = yaml_safe_list(automations_or_yaml)
     else:
         parsed = copy.deepcopy(automations_or_yaml)
+    for auto in parsed:
+        for key in ("triggers", "trigger"):
+            if key in auto:
+                auto[key] = [t for t in _as_list(auto[key]) if not (isinstance(t, dict) and t.get("enabled") is False)]
 
     case_results = [_simulate_single_case(parsed, vh, case) for case in timelines]
     passed_count = sum(1 for r in case_results if r.passed)

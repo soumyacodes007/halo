@@ -1,4 +1,4 @@
-"""Real MCP (stdio) server wrapping HomeGuard-HA's shared 8-tool core."""
+"""Real MCP (stdio) server wrapping HomeGuard-HA's shared 9-tool core."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .ha_tools import (
     ha_get_config,
     ha_get_states,
     ha_render_template,
+    ha_search_docs,
     ha_simulate_yaml,
     ha_submit_result,
     ha_validate_yaml,
@@ -46,7 +47,7 @@ def build_mcp_server(task: TaskSpec, *, name: str = "homeguard-ha") -> FastMCP:
 
     @mcp.tool(name="ha_validate_yaml")
     def tool_validate_yaml(yaml_text: str) -> str:
-        """Validate Home Assistant automation YAML against 2026.7 schema rules."""
+        """Validate Home Assistant automation YAML against 2026.12 schema rules."""
         return ha_validate_yaml(session, yaml_text=yaml_text)
 
     @mcp.tool(name="ha_simulate_yaml")
@@ -58,6 +59,11 @@ def build_mcp_server(task: TaskSpec, *, name: str = "homeguard-ha") -> FastMCP:
     def tool_render_template(template: str) -> str:
         """Render a Home Assistant Jinja template against the current home state."""
         return ha_render_template(session, template=template)
+
+    @mcp.tool(name="ha_search_docs")
+    def tool_search_docs(query: str, max_results: int = 3) -> str:
+        """Search the offline Home Assistant 2026 documentation knowledge base."""
+        return ha_search_docs(session, query=query, max_results=max_results)
 
     @mcp.tool(name="ha_ask_user")
     def tool_ask_user(question: str) -> str:

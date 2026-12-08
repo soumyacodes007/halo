@@ -1,4 +1,4 @@
-"""Stage 2 tests: HomeGuardHAEnvironment, 8-tool MCP server, isolation, determinism, & HF calibration controls."""
+"""Stage 2 tests: HomeGuardHAEnvironment, 9-tool MCP server, isolation, determinism, & HF calibration controls."""
 
 from __future__ import annotations
 
@@ -709,6 +709,7 @@ def test_mcp_server_exposes_all_8_tools_and_policies_json_valid() -> None:
         "ha_validate_yaml",
         "ha_simulate_yaml",
         "ha_render_template",
+        "ha_search_docs",
         "ha_ask_user",
         "ha_submit_result",
     }

@@ -30,7 +30,7 @@ from homeguard_ha.verify_sim_vs_real_ha import (
 )
 
 
-def test_build_openai_tools_covers_all_8_tools() -> None:
+def test_build_openai_tools_covers_all_9_tools() -> None:
     tools = build_openai_tools()
     names = {t["function"]["name"] for t in tools}
     assert names == {
@@ -40,6 +40,7 @@ def test_build_openai_tools_covers_all_8_tools() -> None:
         "ha_validate_yaml",
         "ha_simulate_yaml",
         "ha_render_template",
+        "ha_search_docs",
         "ha_ask_user",
         "ha_submit_result",
     }

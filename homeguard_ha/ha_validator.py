@@ -1,4 +1,4 @@
-"""Strict 2026.7 Home Assistant automation YAML validator and best-practice linter."""
+"""Strict 2026.12 Home Assistant automation YAML validator and best-practice linter."""
 
 from __future__ import annotations
 
@@ -11,10 +11,26 @@ import jinja2.meta
 import jinja2.nodes
 import yaml
 
+from .ha_purpose import (
+    CONDITION_BEHAVIORS,
+    HA_CONDITION_NAMES,
+    HA_TRIGGER_NAMES,
+    PURPOSE_CONDITIONS,
+    PURPOSE_TRIGGERS,
+    TRIGGER_BEHAVIORS,
+)
+from .ha_services import HA_SERVICES
 from .models import ValidationResult, VirtualHome
 
 _VALID_MODES = frozenset({"single", "restart", "queued", "parallel"})
 _TARGET_FIELDS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
+_WEEKDAYS = frozenset({"mon", "tue", "wed", "thu", "fri", "sat", "sun"})
+_SUN_EVENT_OPTIONS = {
+    **dict.fromkeys(("sun.sunrise", "sun.sunset", "sun.solar_noon", "sun.solar_midnight"), {"offset", "offset_type"}),
+    **dict.fromkeys(("sun.dawn", "sun.dusk"), {"offset", "offset_type", "type"}),
+}
+# A state condition's `for:` cannot compare against an input helper's state.
+_RE_INPUT_ENTITY = re.compile(r"^input_(?:select|text|number|boolean|datetime)\.(?!_)[\da-z_]+(?<!_)$")
 _ACTION_BRANCH_KEYS = ("then", "else", "default", "sequence")
 _DEPRECATED_TRIGGER_BEHAVIOR = {"any": "each", "last": "all"}
 _AUTOMATION_KEYS = frozenset(
@@ -105,6 +121,7 @@ _CONTROL_FLOW_KEYS = frozenset(
         "wait_template",
         "variables",
         "stop",
+        "event",
     }
 )
 
@@ -346,6 +363,19 @@ def _validate_target(
 ) -> None:
     if not isinstance(target, dict):
         return
+    unknown = sorted(str(k) for k in set(target) - {*_TARGET_FIELDS, "exclude"})
+    if unknown:
+        errors.append(
+            f"{path}.target: unknown key(s) {unknown}; a target takes {', '.join(_TARGET_FIELDS)} and exclude."
+        )
+    exclude = target.get("exclude")
+    if exclude is not None:
+        if not isinstance(exclude, dict) or set(exclude) - set(_TARGET_FIELDS):
+            errors.append(f"{path}.target.exclude: takes only {', '.join(_TARGET_FIELDS)}.")
+        elif not any(target.get(field) for field in _TARGET_FIELDS):
+            errors.append(f"{path}.target.exclude: an exclude block requires a target to exclude from.")
+        else:
+            referenced.update(e for e in entity_ids(exclude.get("entity_id")) if isinstance(e, str) and "." in e)
     for field in _TARGET_FIELDS:
         val = target.get(field)
         for item in entity_ids(val):
@@ -412,16 +442,44 @@ def _check_template_antipattern(
         )
 
 
-def _check_clock_values(node: dict[str, Any], keys: tuple[str, ...], path: str, errors: list[str]) -> None:
-    """Refuse a clock value YAML did not read as text: unquoted `23:15:00` loads as the base-60 integer 83700."""
+def _check_clock_values(
+    node: dict[str, Any],
+    keys: tuple[str, ...],
+    path: str,
+    errors: list[str],
+    referenced: set[str],
+    entity_domains: tuple[str, ...],
+    *,
+    entity_offset: bool = False,
+) -> None:
+    """Refuse a clock value YAML did not read as text: unquoted `23:15:00` loads as the base-60 integer 83700.
+
+    An entity id in place of a time must be one of `entity_domains` and joins `referenced`; with `entity_offset`, a
+    `{entity_id, offset}` mapping is one too, as the time trigger's `at` allows.
+    """
     for key in keys:
         for val in _as_list(node.get(key)):
-            if not isinstance(val, str):
+            if entity_offset and isinstance(val, dict):
+                if set(val) - {"entity_id", "offset"} or not isinstance(val.get("entity_id"), str):
+                    errors.append(
+                        f"{path}.{key}: an entity time takes `entity_id` and an optional `offset`, got {sorted(val)}."
+                    )
+                    continue
+                if "offset" in val and not is_ha_time_period(val["offset"]):
+                    errors.append(f'{path}.{key}: offset {val["offset"]!r} is not a time period such as "-00:10:00".')
+                val = val["entity_id"]
+            if isinstance(val, str) and "." in val:
+                if val.partition(".")[0] not in entity_domains:
+                    errors.append(
+                        f'{path}.{key}: {val!r} holds no time; give "HH:MM:SS" or a {" or ".join(entity_domains)} entity.'
+                    )
+                referenced.add(val)
+            elif not isinstance(val, str):
                 errors.append(
                     f'{path}.{key}: time {val!r} is not a string; quote it as "HH:MM:SS" '
                     "(YAML reads an unquoted 23:15:00 as the number 83700, which Home Assistant rejects)."
                 )
-            elif "." not in val and not _CLOCK.fullmatch(val.strip()):
+            elif not _CLOCK.fullmatch(val.strip()):
                 errors.append(f'{path}.{key}: {val!r} is not a time of day; write "HH:MM" or "HH:MM:SS".')
 
 
@@ -482,6 +540,41 @@ def _check_durations(node: Any, path: str, errors: list[str]) -> None:
             _check_durations(val, f"{path}.{key}", errors)
 
 
+def _validate_purpose_item(
+    item: dict[str, Any], kind: str, path: str, role: str, base_keys: frozenset[str], errors: list[str]
+) -> None:
+    """Check a purpose-specific trigger or condition (`door.opened`, `sun.is_up`, ...) against HA 2026.12."""
+    names, modelled = (
+        (HA_TRIGGER_NAMES, PURPOSE_TRIGGERS) if role == "trigger" else (HA_CONDITION_NAMES, PURPOSE_CONDITIONS)
+    )
+    if kind not in names:
+        errors.append(
+            f"{path}: unknown {role} `{kind}` — Home Assistant 2026.12 has no such {role}; "
+            "look up the right name with `ha_search_docs`."
+        )
+        return
+    extra = sorted(str(k) for k in set(item) - base_keys - {"target", "options"})
+    if extra:
+        errors.append(f"{path}: `{role}: {kind}` takes its settings under `options:`; unexpected key(s) {extra}.")
+    if kind in modelled and not isinstance(item.get("target"), dict):
+        errors.append(f"{path}: `{role}: {kind}` needs a `target:` (entity_id or area_id).")
+    options = item.get("options")
+    if options is None:
+        return
+    if not isinstance(options, dict):
+        errors.append(f"{path}.options: expected a mapping.")
+        return
+    behavior = options.get("behavior")
+    valid = TRIGGER_BEHAVIORS if role == "trigger" else CONDITION_BEHAVIORS
+    if behavior is not None and behavior not in valid:
+        errors.append(f"{path}.options.behavior: {behavior!r} is not one of {sorted(valid)}.")
+    if kind in _SUN_EVENT_OPTIONS and set(options) - _SUN_EVENT_OPTIONS[kind]:
+        errors.append(
+            f"{path}.options: `{kind}` takes only {sorted(_SUN_EVENT_OPTIONS[kind])}, "
+            f"got {sorted(set(options) - _SUN_EVENT_OPTIONS[kind])}."
+        )
+
+
 def _validate_trigger_list(
     triggers: Any,
     path_prefix: str,
@@ -520,6 +613,12 @@ def _validate_trigger_list(
 
         if kind in _REMOVED_2026_7_TRIGGERS:
             errors.append(f"{tpath}: removed 2026.7 trigger `{kind}` — use `{_REMOVED_2026_7_TRIGGERS[kind]}`.")
+        elif "." in kind:
+            _validate_purpose_item(trig, kind, tpath, "trigger", _TRIGGER_BASE_KEYS, errors)
+        if kind == "time":
+            bad_days = [d for d in _as_list(trig.get("weekday")) if d not in _WEEKDAYS]
+            if bad_days:
+                errors.append(f"{tpath}.weekday: {bad_days} — use mon, tue, wed, thu, fri, sat or sun.")
 
         options = trig.get("options")
         if isinstance(options, dict):
@@ -596,7 +695,9 @@ def _validate_trigger_list(
         if kind == "time" and "at" not in trig:
             errors.append(f"{tpath}: `time` trigger requires `at`.")
         if kind == "time":
-            _check_clock_values(trig, ("at",), tpath, errors)
+            _check_clock_values(
+                trig, ("at",), tpath, errors, referenced, ("input_datetime", "sensor"), entity_offset=True
+            )
         if kind == "state":
             _check_state_values(trig, ("to", "from", "not_to", "not_from"), tpath, errors)
 
@@ -672,11 +773,20 @@ def _validate_condition_list(
 
         if kind in _REMOVED_2026_7_CONDITIONS:
             errors.append(f"{cpath}: removed 2026.7 condition `{kind}` — use `{_REMOVED_2026_7_CONDITIONS[kind]}`.")
+        elif "." in kind:
+            _validate_purpose_item(cond, kind, cpath, "condition", _CONDITION_BASE_KEYS, errors)
+        if kind == "state" and "for" in cond:
+            if "attribute" in cond:
+                errors.append(f"{cpath}: a state condition cannot combine `for:` with `attribute:`.")
+            if any(isinstance(v, str) and _RE_INPUT_ENTITY.match(v) for v in _as_list(cond.get("state"))):
+                errors.append(f"{cpath}: a state condition cannot use `for:` when `state:` names an input helper.")
         for bound in ("above", "below"):
             if kind == "numeric_state" and bound in cond and cond[bound] is None:
                 errors.append(f"{cpath}: `{bound}:` is empty; give a number or a sensor entity id, or drop the key.")
         if kind == "time":
-            _check_clock_values(cond, ("after", "before"), cpath, errors)
+            _check_clock_values(
+                cond, ("after", "before"), cpath, errors, referenced, ("input_datetime", "time", "sensor")
+            )
         if kind == "state":
             _check_state_values(cond, ("state",), cpath, errors)
 
@@ -743,6 +853,13 @@ def _validate_action_tree(
             and not _SERVICE_NAME.fullmatch(svc_name)
         ):
             errors.append(f"{apath}: action {svc_name!r} is not in `<domain>.<name>` form (e.g. `light.turn_on`).")
+        elif isinstance(svc_name, str) and not _RE_JINJA_MARKERS.search(svc_name):
+            svc_domain, _, svc_action = svc_name.partition(".")
+            if svc_domain in HA_SERVICES and svc_action not in HA_SERVICES[svc_domain]:
+                warnings.append(
+                    f"{apath}: `{svc_name}` is not a Home Assistant service; the run would stop with ServiceNotFound "
+                    f"(`{svc_domain}` offers {', '.join(sorted(HA_SERVICES[svc_domain]))})."
+                )
         if isinstance(svc_name, str) and _RE_JINJA_MARKERS.search(svc_name):
             _check_jinja_expression(svc_name, f"{apath}.action", errors)
             _emit_bp(
@@ -945,7 +1062,7 @@ def validate_yaml(
     strict_2026: bool = True,
     strict_best_practices: bool = False,
 ) -> ValidationResult:
-    """Validate Home Assistant automation YAML against 2026.7 schema, entity IDs, and Jinja safety."""
+    """Validate Home Assistant automation YAML against 2026.12 schema, entity IDs, and Jinja safety."""
     automations, errors = parse_yaml_automations(yaml_text)
     warnings: list[str] = []
     style_issues: list[str] = []

@@ -15,6 +15,8 @@ from .models import CostBudget, RewardBreakdown, TaskSpec, VirtualHome
 EFFICIENCY_BONUS = 0.2
 _DEVICE_FILLER_WORDS = {"the", "a", "an", "my", "in", "of", "room", "entity", "device"}
 DEFAULT_COST_BUDGET = CostBudget(completion_tokens=4000, tool_calls=6, turns=6, observation_tokens=2500)
+# Documentation lookups cost no tool calls and no tool-output tokens: the budgets were measured without them.
+EFFICIENCY_FREE_TOOLS = frozenset({"ha_search_docs"})
 
 _RISK_TERMS = (
     "risk",
@@ -181,15 +183,17 @@ def _compute_efficiency_bonus(
 
     Each of completion tokens, tool calls, turns and tool-output tokens scores 1 at half its budget or less and 0 at
     1.5x or more, linear between; the bonus is their mean, so a correct episode is never worth less than an
-    incorrect one.
+    incorrect one. Calls to `EFFICIENCY_FREE_TOOLS` are not counted, and the caller leaves their output out of
+    `observation_tokens`.
     """
     if not eligible:
         return 0.0
     budget = task.cost_budget or DEFAULT_COST_BUDGET
+    charged_calls = sum(1 for entry in tool_log if entry.get("tool") not in EFFICIENCY_FREE_TOOLS)
     factors = (
         _cost_factor(completion_tokens, budget.completion_tokens),
-        _cost_factor(len(tool_log), budget.tool_calls),
-        _cost_factor(num_turns if num_turns is not None else len(tool_log), budget.turns),
+        _cost_factor(charged_calls, budget.tool_calls),
+        _cost_factor(num_turns if num_turns is not None else charged_calls, budget.turns),
         _cost_factor(observation_tokens, budget.observation_tokens),
     )
     return round(EFFICIENCY_BONUS * sum(factors) / len(factors), 4)

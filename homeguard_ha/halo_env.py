@@ -23,6 +23,7 @@ from .ha_tools import (
     ha_get_config,
     ha_get_states,
     ha_render_template,
+    ha_search_docs,
     ha_simulate_yaml,
     ha_submit_result,
     ha_validate_yaml,
@@ -137,6 +138,16 @@ def _build_homeguard_tool_registry() -> NativeToolRegistry:
     )
     reg.register(
         NativeTool(
+            name="ha_search_docs",
+            description=TOOL_SCHEMAS["ha_search_docs"]["description"],
+            parameters=_params_for("ha_search_docs"),
+            handler=lambda query, max_results=3: ha_search_docs(
+                _require_session(), query=query, max_results=max_results
+            ),
+        )
+    )
+    reg.register(
+        NativeTool(
             name="ha_ask_user",
             description=TOOL_SCHEMAS["ha_ask_user"]["description"],
             parameters=_params_for("ha_ask_user"),
@@ -186,7 +197,7 @@ def _build_homeguard_tool_registry() -> NativeToolRegistry:
 
 
 class HomeGuardHAEnvironment(NativeToolUseEnvironment):
-    """Multi-turn Halo RL environment running HomeGuard-HA's 8 tools on isolated VirtualHomes."""
+    """Multi-turn Halo RL environment running HomeGuard-HA's 9 tools on isolated VirtualHomes."""
 
     SHAPING_COMPONENTS = ("safety", "style", "efficiency")
     DEFAULT_MAX_TURNS = HOMEGUARD_MAX_TURNS
@@ -270,7 +281,11 @@ class HomeGuardHAEnvironment(NativeToolUseEnvironment):
             tool_log=session.tool_log,
             task=session.task,
             completion_tokens=_completion_tokens(trajectory),
-            observation_tokens=sum(len(m.content or "") // 4 for m in trajectory.messages if m.role == "tool"),
+            observation_tokens=max(
+                0,
+                sum(len(m.content or "") // 4 for m in trajectory.messages if m.role == "tool")
+                - session.lookup_tokens,
+            ),
             num_turns=sum(1 for m in trajectory.messages if m.role == "assistant"),
             unavailable_devices=session.unavailable_devices,
             summary=session.summary,
@@ -294,6 +309,9 @@ class HomeGuardHAEnvironment(NativeToolUseEnvironment):
         if session is not None:
             metrics["outcome/ha_tool_calls"] = float(len(session.tool_log))
             metrics["outcome/ha_asked_user"] = 1.0 if session.asked_user else 0.0
+            metrics["outcome/ha_used_search_docs"] = (
+                1.0 if any(entry.get("tool") == "ha_search_docs" for entry in session.tool_log) else 0.0
+            )
         metrics["outcome/ha_assistant_turns"] = float(sum(1 for m in trajectory.messages if m.role == "assistant"))
         return metrics
 

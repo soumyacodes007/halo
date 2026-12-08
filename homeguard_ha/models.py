@@ -8,6 +8,31 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+# Device classes Home Assistant would report, keyed by a word in the entity id, for entities the home leaves unset.
+_DEVICE_CLASS_BY_NAME: dict[str, tuple[tuple[str, str], ...]] = {
+    "binary_sensor": (
+        ("battery", "battery"),
+        ("door", "door"),
+        ("motion", "motion"),
+        ("window", "window"),
+        ("leak", "moisture"),
+        ("moisture", "moisture"),
+        ("smoke", "smoke"),
+        ("lock", "lock"),
+    ),
+    "sensor": (
+        ("battery", "battery"),
+        ("temp", "temperature"),
+        ("humidity", "humidity"),
+        ("lux", "illuminance"),
+        ("illuminance", "illuminance"),
+    ),
+    "cover": (("garage", "garage"), ("overhead", "garage"), ("blind", "blind"), ("shade", "shade")),
+}
+_HA_TEMPERATURE_UNITS = {"C": "°C", "F": "°F"}
+# Arm home, away, night, vacation, custom bypass and trigger: what HA's manual alarm panel supports.
+_ALARM_SUPPORTED_FEATURES = 63
+
 
 def compute_config_hash(automations: list[dict[str, Any]]) -> str:
     """Return a deterministic short SHA-256 hash over an automations list."""
@@ -28,6 +53,24 @@ class EntityState(BaseModel):
     state: str = "off"
     attributes: dict[str, Any] = Field(default_factory=dict)
     friendly_name: str = ""
+
+    @model_validator(mode="after")
+    def _ha_attributes(self) -> EntityState:
+        """Fill in what Home Assistant itself would report: device class, `°C` units, alarm features."""
+        attrs = self.attributes
+        if "device_class" not in attrs:
+            for needle, device_class in _DEVICE_CLASS_BY_NAME.get(self.domain, ()):
+                if needle in self.entity_id:
+                    attrs["device_class"] = device_class
+                    break
+        unit = attrs.get("unit_of_measurement")
+        if attrs.get("device_class") == "temperature" and unit in _HA_TEMPERATURE_UNITS:
+            attrs["unit_of_measurement"] = _HA_TEMPERATURE_UNITS[unit]
+        if self.domain == "alarm_control_panel":
+            attrs.setdefault("supported_features", _ALARM_SUPPORTED_FEATURES)
+        if self.domain in ("climate", "water_heater", "weather"):
+            attrs.setdefault("temperature_unit", "°C")
+        return self
 
     @property
     def domain(self) -> str:

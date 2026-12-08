@@ -28,6 +28,7 @@ from .ha_tools import (
     ha_get_config,
     ha_get_states,
     ha_render_template,
+    ha_search_docs,
     ha_simulate_yaml,
     ha_submit_result,
     ha_validate_yaml,
@@ -136,6 +137,12 @@ def _dispatch_tool(session: HomeGuardSession, name: str, args: dict[str, Any]) -
         return ha_simulate_yaml(session, yaml_text=str(args.get("yaml_text", "")))
     if name == "ha_render_template":
         return ha_render_template(session, template=str(args.get("template", "")))
+    if name == "ha_search_docs":
+        return ha_search_docs(
+            session,
+            query=str(args.get("query", "")),
+            max_results=args.get("max_results", 3),
+        )
     if name == "ha_ask_user":
         return ha_ask_user(session, question=str(args.get("question", "")))
     if name == "ha_submit_result":
@@ -368,7 +375,9 @@ def run_single_rollout(
         if not session.submitted:
             truncated = True
 
-    observation_tokens = sum(len(m.get("content") or "") // 4 for m in messages if m.get("role") == "tool")
+    observation_tokens = max(
+        0, sum(len(m.get("content") or "") // 4 for m in messages if m.get("role") == "tool") - session.lookup_tokens
+    )
     grader_error: str | None = None
     if api_error is not None:
         bd = RewardBreakdown(total=0.0, objective=0.0, details={"api_error": api_error})
