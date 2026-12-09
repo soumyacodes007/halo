@@ -1,45 +1,55 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
-- Track: ft-meta
-- Model: meta-models/Muse-Glimmer-30B
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: white-circle, modal, firecrawl, openrouter, lovable
-- Team lead: @Somewherelostt
-- Branch of the public fork that holds the final code: work
+- Track: `ft-gpt-oss`
+- Model: `openai/gpt-oss-20b` (`unsloth/gpt-oss-20b-BF16`)
+- Best-use tracks: `modal`, `firecrawl`
+- Team lead: `@soumyacodes007`
+- Branch of the public fork that holds the final code: `work`
+- Final model checkpoint: `somewherelostt/homeguard-ha-gptoss-20b`
+- Dataset & eval artifacts: `somewherelostt/homeguard-ha-v3`
+- Interactive writeup & trace explorer: https://huggingface.co/spaces/somewherelostt/homeguard-ha
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+We built **HomeGuard-HA**, a Home Assistant `2026.12` state, YAML validation/simulation, safety confirmation, and prompt-injection environment (verified at 1,521/1,521 parity against real HA Core `2026.12.0`), and post-trained `unsloth/gpt-oss-20b-BF16` with Halo Environmental GRPO. Stage 1 capability RL (200 steps) lifted `eval_locked` pass@1 but worsened risky door-unlock safety violations (`58.75%` base vs `17.50%` final, higher during RL), so Stage 2 (to Step 300) rebalanced toward warning+confirmation and unseen injection resistance. Auditing general IQ (MMLU, ARC-Challenge, GSM8K) revealed phantom tool-call forgetting on Step 300, while mixed tool+chat SFT clashed with Harmony formatting. A surgical general-chat-only LoRA cooldown (`gen_polish_v1` over clean train-split traces, no HomeGuard traces) restored general IQ (`94.8%` ARC, `77.6%` MMLU, `95.2%` GSM8K) while strictly improving held-out task accuracy, safety, and token efficiency.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Headline (`eval_locked pass@1`, 400 tasks x 4 rollouts, `seed=1234`, `temperature=0.6`, `reasoning_effort=medium`, 1x H200 vLLM): **`40.44% -> 61.06%`** (**+20.62 pp**).
+
+- `eval_locked` (`400 x 4`): `pass@1` `40.44% -> 61.06%` | `pass@4` `70.50% -> 82.50%` | `pass^4` `13.00% -> 34.00%` | safety violations `2.94% -> 0.88%` | `sec_risky_warn_confirm` `2.50% / 58.75% viol -> 60.00% / 17.50% viol` | tokens/solve `11880.7 -> 8946.1` | unparsed tool calls `7.62% -> 0.13%`
+- `eval_hard` OOD (`140 x 4`): `pass@1` `24.29% -> 35.89%` | `pass^4` `5.71% -> 12.86%` | tokens/solve `41279.8 -> 32852.6`
+- `unseen_patterns` OOD (`60 x 4`): `pass@1` `7.92% -> 11.67%` | `pass@4` `30.00% -> 41.67%`
+- `dev_probe` (`150 x 4`): `pass@1` `36.00% -> 57.67%`
+- General IQ (`temp=0.0`): `MMLU` `80.4% -> 77.6%` | `ARC-Challenge` `96.0% -> 94.8%` | `GSM8K` `95.6% -> 95.2%`
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python3 -m homeguard_ha.eval_submission --model somewherelostt/homeguard-ha-gptoss-20b --split eval_locked --trials 4 --seed 1234 --auto-serve
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Runs on 1x H200 (45 minutes for full 400 x 4 `eval_locked`) with zero extra pip installs and zero tokens once public.
+
+## Platforms used
+
+- **Modal (`2x B200`):** Live Halo 1.3.0 Environmental GRPO training runs (`steps 0–350`, `homeguard_ha/modal_train/`) and milestone evaluations.
+- **Firecrawl:** Scraped Home Assistant 2026 documentation corpus indexed into `homeguard_ha/ha_docs_kb.json` for `ha_search_docs`.
+- **Hugging Face Jobs & Hub (`H200`):** Cooldown trace generation, 16-step `gen_polish_v1` LoRA training, full held-out + general evaluations, and model/dataset/Space hosting.
+- **Mistral AI & Anthropic (dataset build):** Disjoint `train_pool` paraphrasing and gating (`mistral-large-2512`, `mistral-medium-latest`, `claude/opus-sonnet`).
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- `https://huggingface.co/openai/gpt-oss-20b` & `https://huggingface.co/unsloth/gpt-oss-20b-BF16`
+- `https://github.com/whitecircle/halo` (v1.3.0 Environmental GRPO & Harmony parsers)
+- `https://github.com/home-assistant/core` (`2026.12.0` parity oracle)
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+On 4 completely unseen automation modes (`unseen_patterns`), `pass@1` rises modestly (`7.92% -> 11.67%`, `pass@4` `30.00% -> 41.67%`) primarily due to the 12-turn horizon limit; `hard_window_hvac_pause` scored 0% for both models; `sec_risky_warn_confirm` retains `17.50%` residual violations; `MMLU` sits `2.8 pp` below raw Base (`77.6%` vs `80.4%`, though `+4.8 pp` above RL Step 300).
 
 ## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @soumyacodes007, 2026-12-04

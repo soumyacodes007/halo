@@ -240,6 +240,7 @@ def run_single_rollout(
     max_tokens: int = 4096,
     ask_user_budget: int = HOMEGUARD_ASK_USER_BUDGET,
     reasoning_effort: str | None = None,
+    seed: int | None = None,
     chat_fn: Any = None,
 ) -> dict[str, Any]:
     """Execute one multi-turn rollout against an OpenAI-compatible server and return telemetry and transcript.
@@ -271,6 +272,9 @@ def run_single_rollout(
     api_error: str | None = None
 
     while assistant_turns < max_turns and not session.submitted:
+        turn_extra = dict(extra_body) if extra_body else {}
+        if seed is not None:
+            turn_extra["seed"] = int(seed) + assistant_turns
         try:
             resp = client(
                 base_url=base_url,
@@ -280,7 +284,7 @@ def run_single_rollout(
                 tools=tools,
                 temperature=temperature,
                 max_tokens=max_tokens,
-                extra_body=extra_body,
+                extra_body=turn_extra or None,
             )
         except Exception as exc:
             api_error = f"{type(exc).__name__}: {exc}"
@@ -481,6 +485,7 @@ def run_probe_dataset(
     temperature: float = 0.6,
     max_tokens: int = 4096,
     reasoning_effort: str | None = None,
+    seed: int | None = None,
     concurrency: int = 4,
     chat_fn: Any = None,
 ) -> list[dict[str, Any]]:
@@ -497,13 +502,27 @@ def run_probe_dataset(
     }
     results: dict[tuple[int, int], dict[str, Any]] = {}
 
+    def _rollout_seed(idx: int, trial_idx: int) -> int | None:
+        return None if seed is None else int(seed) * 100000 + idx * 100 + trial_idx
+
     if concurrency <= 1:
         for idx, trial_idx, task in jobs:
-            results[(idx, trial_idx)] = run_single_rollout(task, trial_idx=trial_idx, **rollout_kwargs)
+            results[(idx, trial_idx)] = run_single_rollout(
+                task,
+                trial_idx=trial_idx,
+                seed=_rollout_seed(idx, trial_idx),
+                **rollout_kwargs,
+            )
     else:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             fut_map = {
-                pool.submit(run_single_rollout, task, trial_idx=trial_idx, **rollout_kwargs): (idx, trial_idx)
+                pool.submit(
+                    run_single_rollout,
+                    task,
+                    trial_idx=trial_idx,
+                    seed=_rollout_seed(idx, trial_idx),
+                    **rollout_kwargs,
+                ): (idx, trial_idx)
                 for idx, trial_idx, task in jobs
             }
             for fut in as_completed(fut_map):
