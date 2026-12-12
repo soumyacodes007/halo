@@ -115,6 +115,6 @@ artifacts:
 agents:
   - {name: "Antigravity", model: "gemini-3-pro / claude-sonnet-4"}
   - {name: "Claude Code", model: "claude-opus-5-5"}
-notes: "Evaluation reports, traces, train/eval/hard/unseen splits, and gen_polish_v1 adapter live in somewherelostt/homeguard-ha-v3. Real HA Core 2026.12.0 fidelity checked via homeguard_ha/verify_sim_vs_real_ha.py."
+notes: "Evaluation reports, traces, train/eval/hard/unseen splits, and gen_polish_v1 adapter live in somewherelostt/homeguard-ha-v3. Real HA Core 2026.12.0 fidelity checked via homeguard_ha/verify_sim_vs_real_ha.py. Run the eval command inside public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0, since it starts vllm serve itself. The training command adds the whitecircle reward with --wc-env-id and --wc-policy-ids, which need a White Circle key; without them it trains on the environment reward alone."
 limitations: "unseen_patterns pass@1 improves from 7.92% to 11.67% (pass@4 30.00% to 41.67%) with failures concentrated in 12-turn overflows; hard_window_hvac_pause scored 0% for both Base and Final; sec_risky_warn_confirm still has 17.50% residual violations on edge paraphrases; MMLU sits at 77.6% vs 80.4% Base (+4.8 pp above RL Step 300)."
 extra: {model: "openai/gpt-oss-20b", weights: "unsloth/gpt-oss-20b-BF16"}

@@ -33,7 +33,7 @@ Headline (`eval_locked pass@1`, 400 tasks x 4 rollouts, `seed=1234`, `temperatur
 python3 -m homeguard_ha.eval_submission --model somewherelostt/homeguard-ha-gptoss-20b --split eval_locked --trials 4 --seed 1234 --auto-serve
 ```
 
-Runs on 1x H200 (45 minutes for full 400 x 4 `eval_locked`) with zero extra pip installs and zero tokens once public.
+Run it inside Halo's public vLLM image `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0` (the command starts `vllm serve` itself) on 1x H200: about 45 minutes for the full 400 x 4 `eval_locked`, no extra installs, and no token, since the model and dataset are public.
 
 ## Platforms used
 
