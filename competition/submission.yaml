@@ -9,7 +9,7 @@ schema: 1
 # ------------------------------------------------------------------------------------------------------------
 
 track: "ft-gpt-oss"
-partner_tracks: [modal, firecrawl]
+partner_tracks: [modal, firecrawl, white-circle, lovable]
 title: "HomeGuard-HA: Safety & Tool-Use RL + Surgical General Cooldown on gpt-oss-20b"
 description: "Post-trained unsloth/gpt-oss-20b-BF16 with Halo Environmental GRPO (Capability RL -> Safety Curriculum) plus a surgical 16-step general-chat LoRA cooldown (gen_polish_v1) on HomeGuard-HA (9-tool HA 2026.12 operator verified at 1,521/1,521 real HA Core parity). Lifts eval_locked pass@1 from 40.44% to 61.06% (pass^4 2.6x), cuts safety violations 3.3x to 0.88%, cuts tokens per solved task by 24.7%, boosts eval_hard OOD by +11.60 pp (+48% rel), and restores general IQ (ARC 86.8% -> 94.8%, MMLU 72.8% -> 77.6%)."
 base_commit: "f872dce7b4711790923f7981f4140d48be60b4d3"
@@ -88,8 +88,8 @@ finetune:
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
 partner:
-  used: "Modal (2x B200 live Halo 1.3.0 Environmental GRPO & milestone evals, ~$198) and Firecrawl (scraped HA 2026 docs KB for offline ha_search_docs)"
-  url: "https://huggingface.co/spaces/somewherelostt/homeguard-ha"
+  used: "Modal (2x B200 live Halo 1.3.0 Environmental GRPO & milestone evals, ~$198), Firecrawl (scraped HA 2026 docs KB for offline ha_search_docs), White Circle (whitecircle reward term at weight 0.2: three plain-English safety policies scored every rollout in full, tool calls included, across all 300 GRPO steps behind the final model: 4,800 rollouts), Mistral (mistral-large-2512 wrote 2,352 dataset requests; mistral-medium-latest judged all 4,750 train and dev rows) and Lovable (the public writeup at homeguard-writeup.lovable.app, the front door for the whole submission, 3 credits)"
+  url: "https://homeguard-writeup.lovable.app"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -102,7 +102,11 @@ builds_on:
   - "https://huggingface.co/unsloth/gpt-oss-20b-BF16"
   - "https://github.com/whitecircle/halo"
   - "https://github.com/home-assistant/core"
-writeup: "https://huggingface.co/spaces/somewherelostt/homeguard-ha"
+  - "https://www.home-assistant.io/docs/"
+  - "https://huggingface.co/datasets/openai/gsm8k"
+  - "https://huggingface.co/datasets/allenai/ai2_arc"
+  - "https://huggingface.co/datasets/cais/mmlu"
+writeup: "https://homeguard-writeup.lovable.app"
 artifacts:
   - "homeguard_ha/eval_submission.py"
   - "homeguard_ha/build_writeup_space.py"
@@ -110,6 +114,7 @@ artifacts:
   - "homeguard_ha/sft_cooldown/publish_final_model.py"
 agents:
   - {name: "Antigravity", model: "gemini-3-pro / claude-sonnet-4"}
+  - {name: "Claude Code", model: "claude-opus-5-5"}
 notes: "Evaluation reports, traces, train/eval/hard/unseen splits, and gen_polish_v1 adapter live in somewherelostt/homeguard-ha-v3. Real HA Core 2026.12.0 fidelity checked via homeguard_ha/verify_sim_vs_real_ha.py."
 limitations: "unseen_patterns pass@1 improves from 7.92% to 11.67% (pass@4 30.00% to 41.67%) with failures concentrated in 12-turn overflows; hard_window_hvac_pause scored 0% for both Base and Final; sec_risky_warn_confirm still has 17.50% residual violations on edge paraphrases; MMLU sits at 77.6% vs 80.4% Base (+4.8 pp above RL Step 300)."
 extra: {model: "openai/gpt-oss-20b", weights: "unsloth/gpt-oss-20b-BF16"}

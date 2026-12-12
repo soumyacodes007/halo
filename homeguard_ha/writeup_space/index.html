@@ -279,7 +279,8 @@
         forgetting while improving held-out accuracy, safety, and token efficiency.
       </p>
       <div class="link-row">
-        <a class="link-pill primary" href="x_charts.html">View 16:9 X Chart Pack (2400×1350) →</a>
+        <a class="link-pill primary" href="https://homeguard-writeup.lovable.app">Read the full write-up on Lovable →</a>
+        <a class="link-pill" href="x_charts.html">View 16:9 X Chart Pack (2400×1350) →</a>
         <span class="link-pill">Model: somewherelostt/homeguard-ha-gptoss-20b</span>
         <span class="link-pill">Dataset: somewherelostt/homeguard-ha-v3</span>
         <span class="link-pill">1,521 / 1,521 HA Core 2026.12.0 Parity</span>
@@ -427,9 +428,20 @@
     <pre>python3 -m homeguard_ha.eval_submission   --model somewherelostt/homeguard-ha-gptoss-20b   --split eval_locked --trials 4 --seed 1234 --auto-serve</pre>
 
     <ul>
-      <li><strong>Platforms:</strong> <strong>Modal</strong> (<code>2× B200</code> live Halo 1.3.0 Environmental GRPO runs, steps 0–350), <strong>Firecrawl</strong> (scraped HA 2026 docs KB for <code>ha_search_docs</code>), and <strong>Hugging Face Jobs &amp; Hub</strong> (<code>H200</code> cooldown + full held-out/IQ evals + artifact hosting).</li>
       <li><strong>Honest limits:</strong> On <code>unseen_patterns</code> (4 never-trained HA modes), <code>pass@1</code> rises modestly (<code>7.92% → 11.67%</code>, <code>pass@4 30.00% → 41.67%</code>) with most misses hitting the 12-turn cap; <code>hard_window_hvac_pause</code> scored <code>0.0%</code> for both models; <code>sec_risky_warn_confirm</code> retains <code>17.50%</code> residual violations; <code>MMLU</code> remains <code>2.8 pp</code> below raw Base (<code>77.6%</code> vs <code>80.4%</code>).</li>
     </ul>
+
+    <h3>Platforms used</h3>
+    <p>HomeGuard was built in a week, and it only fit in a week because of the platforms below. Every number here is measured from our own logs, billing and artifacts.</p>
+    <ul>
+      <li><strong>White Circle:</strong> the safety signal at the core of the reward. The <code>whitecircle</code> term (weight <code>0.2</code>) scored every one of the <code>4,800</code> GRPO rollouts across all <code>300</code> training steps behind the final model, reading each multi-turn episode in full, tool calls included, against three plain-English safety policies (about <code>33.7M</code> generated tokens). Writing a safety rule as a sentence and getting a reward back made it practical to train safety from step one instead of patching it on afterwards.</li>
+      <li><strong>Modal:</strong> <code>2× B200</code> on one pod for all Halo 1.3.0 Environmental GRPO training (steps 0 to 350: vLLM on one GPU, trainer on the other) and milestone evals, about <code>$198</code> of credits. Getting Blackwell GPUs in minutes, with no cluster to manage, is what made a 20B-parameter RL run possible on a hackathon clock.</li>
+      <li><strong>Mistral:</strong> the voice of the dataset. <code>mistral-large-2512</code> wrote <code>2,352</code> of the natural, messy user requests (<code>2,206</code> training rows and <code>146</code> of the <code>150</code> dev probes), and <code>mistral-medium-latest</code> judged all <code>4,750</code> training and dev rows for faithfulness before any reached training, for about <code>$8</code> to <code>$12</code> in total.</li>
+      <li><strong>Firecrawl:</strong> turned the Home Assistant 2026 documentation into the offline knowledge base behind <code>ha_search_docs</code>: <code>47</code> pages scraped into <code>913</code> clean chunks for just <code>48</code> credits, so the agent looks answers up in current docs instead of guessing from stale pretraining.</li>
+      <li><strong>Lovable:</strong> the home of the story. The full write-up lives at <a href="https://homeguard-writeup.lovable.app">homeguard-writeup.lovable.app</a>, built from prompt to published page for just <code>3</code> credits, and this Space is the interactive companion it links to.</li>
+      <li><strong>Hugging Face Jobs &amp; Hub:</strong> everything outside the RL loop, from the first baseline probes to the final BF16 merge: <code>53</code> H200 jobs (<code>22.6</code> GPU hours) plus one <code>2× H200</code> job (<code>1.4</code> hours) for cooldown trace generation, the 16-step <code>gen_polish_v1</code> LoRA, every held-out and general eval, and the merged model. The Hub hosts the model, the checkpoints, the dataset with every eval artifact, and this Space.</li>
+    </ul>
+    <p>Full write-up: <a href="https://homeguard-writeup.lovable.app">Teaching gpt-oss-20b to run a smart home safely</a>, on Lovable.</p>
 
     <footer class="site-ftr">
       <span>HomeGuard-HA · White Circle Halo Competition (<code>ft-gpt-oss</code>) · Apache-2.0</span>

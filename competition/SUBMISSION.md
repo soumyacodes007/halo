@@ -4,12 +4,13 @@
 
 - Track: `ft-gpt-oss`
 - Model: `openai/gpt-oss-20b` (`unsloth/gpt-oss-20b-BF16`)
-- Best-use tracks: `modal`, `firecrawl`
+- Best-use tracks: `modal`, `firecrawl`, `white-circle`, `lovable`
 - Team lead: `@somewherelostt`
 - Branch of the public fork that holds the final code: `work`
 - Final model checkpoint: `somewherelostt/homeguard-ha-gptoss-20b`
 - Dataset & eval artifacts: `somewherelostt/homeguard-ha-v3`
-- Interactive writeup & trace explorer: https://huggingface.co/spaces/somewherelostt/homeguard-ha
+- Writeup: https://homeguard-writeup.lovable.app
+- Interactive trace explorer (linked from the writeup): https://huggingface.co/spaces/somewherelostt/homeguard-ha
 
 ## What changed and why
 
@@ -36,6 +37,8 @@ Runs on 1x H200 (45 minutes for full 400 x 4 `eval_locked`) with zero extra pip 
 ## Platforms used
 
 - **Modal (`2x B200`):** Live Halo 1.3.0 Environmental GRPO training runs (`steps 0–350`, `homeguard_ha/modal_train/`) and milestone evaluations.
+- **White Circle:** `whitecircle` reward term at weight 0.2: three plain-English safety policies scored every rollout in full, tool calls included, across all 300 GRPO steps behind the final model (4,800 rollouts).
+- **Lovable:** The public writeup at https://homeguard-writeup.lovable.app, the front door for the whole submission (3 credits).
 - **Firecrawl:** Scraped Home Assistant 2026 documentation corpus indexed into `homeguard_ha/ha_docs_kb.json` for `ha_search_docs`.
 - **Hugging Face Jobs & Hub (`H200`):** Cooldown trace generation, 16-step `gen_polish_v1` LoRA training, full held-out + general evaluations, and model/dataset/Space hosting.
 - **Mistral AI & Anthropic (dataset build):** Disjoint `train_pool` paraphrasing and gating (`mistral-large-2512`, `mistral-medium-latest`, `claude/opus-sonnet`).
