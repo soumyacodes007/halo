@@ -82,7 +82,7 @@ finetune:
     - "huggingface: unsloth/gpt-oss-20b-BF16"
   eval_command: "python3 -m homeguard_ha.eval_submission --model somewherelostt/homeguard-ha-gptoss-20b --split eval_locked --trials 4 --seed 1234 --auto-serve"
   eval_data: "somewherelostt/homeguard-ha-v3"
-  post: ""
+  post: "https://x.com/Maaztwts/status/2131838006323707939"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)

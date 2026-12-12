@@ -10,6 +10,7 @@
 - Final model checkpoint: `somewherelostt/homeguard-ha-gptoss-20b`
 - Dataset & eval artifacts: `somewherelostt/homeguard-ha-v3`
 - Writeup: https://homeguard-writeup.lovable.app
+- X post: https://x.com/Maaztwts/status/2131838006323707939
 - Interactive trace explorer (linked from the writeup): https://huggingface.co/spaces/somewherelostt/homeguard-ha
 
 ## What changed and why
