@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset='utf-8'><style>
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block');
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 840px; height: 840px; background: #000; }
+body { font-family: Geist, Inter, 'Segoe UI', sans-serif; color: #ededed; -webkit-font-smoothing: antialiased; }
+.mono { font-family: 'Geist Mono', 'Cascadia Mono', Consolas, monospace; }
+.card { position: absolute; inset: 14px; border-radius: 26px; background: #0a0a0a; border: 1px solid #1c1c1c;
+        padding: 44px 56px 24px; display: flex; flex-direction: column; }
+h1 { font-size: 36px; font-weight: 500; letter-spacing: -0.035em; line-height: 1.1; }
+h1 .dim { color: #6e6e6e; }
+.plot { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 34px; align-items: end; padding-bottom: 6px; }
+.grp { display: flex; flex-direction: column; }
+.cols { position: relative; height: 466px; display: flex; gap: 26px; align-items: flex-end;
+         justify-content: center; border-bottom: 1px solid #262626; }
+.col { width: 120px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+.v { font-size: 24px; font-weight: 500; letter-spacing: -0.03em; color: #8a8a8a; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+.col.hero .v { color: #fff; font-weight: 600; }
+.x { display: inline-flex; align-items: center; gap: 5px; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; color: #0a0a0a; background: #fff; border-radius: 999px; padding: 6px 13px 6px 11px; margin-bottom: 14px; box-shadow: 0 0 22px rgba(255,255,255,.22); font-variant-numeric: tabular-nums; }
+.x svg { width: 11px; height: 11px; }
+.bar { width: 100%; border-radius: 14px 14px 4px 4px; background: linear-gradient(90deg, #3c3c3c, #4a4a4a); }
+.col.hero .bar { background: #fff; box-shadow: 0 0 18px rgba(255,255,255,.5), 0 0 48px rgba(255,255,255,.14); }
+.names { display: flex; gap: 26px; justify-content: center; margin-top: 12px; }
+.names span { width: 120px; white-space: nowrap; display: flex; justify-content: center; text-align: center; font-size: 15px; font-weight: 500; color: #7a7a7a; letter-spacing: -0.01em; }
+.names span.hero { color: #fff; }
+.gt { text-align: center; font-size: 17px; font-weight: 500; color: #d4d4d4; margin-top: 18px; letter-spacing: -0.02em; }
+.gt small { display: block; font-size: 13px; font-weight: 400; color: #5c5c5c; margin-top: 4px; letter-spacing: 0; }
+.foot { font-size: 12.5px; color: #5c5c5c; letter-spacing: -0.005em; display: flex; justify-content: space-between; margin-top: 22px; }
+</style></head><body><div class='card'><h1>gpt-oss-20b on Home Assistant<br>tasks it never saw<br><span class='dim'>40% → 61% solved</span></h1><div class='plot'><div class='grp'><div class='cols'><div class='col'><span class='v'>40.4%</span><div class='bar' style='height:242.6px'></div></div><div class='col hero'><span class='x'><svg viewBox='0 0 12 12'><path d='M6 1.5 L10.5 7 H7.5 V10.5 H4.5 V7 H1.5 Z' fill='#0a0a0a'/></svg>1.51×</span><span class='v'>61.1%</span><div class='bar' style='height:366.4px'></div></div></div><div class='names'><span>Base</span><span class='hero'>HomeGuard</span></div><div class='gt'>Solved per try<small>pass@1</small></div></div><div class='grp'><div class='cols'><div class='col'><span class='v'>13.0%</span><div class='bar' style='height:78.0px'></div></div><div class='col hero'><span class='x'><svg viewBox='0 0 12 12'><path d='M6 1.5 L10.5 7 H7.5 V10.5 H4.5 V7 H1.5 Z' fill='#0a0a0a'/></svg>2.6×</span><span class='v'>34.0%</span><div class='bar' style='height:204.0px'></div></div></div><div class='names'><span>Base</span><span class='hero'>HomeGuard</span></div><div class='gt'>Solved on all 4 tries<small>pass^4</small></div></div></div><div class='foot'><span>HomeGuard-HA · Halo GRPO</span><span>400 held-out tasks × 4 tries · ±1.9 pts</span></div></div></body></html>

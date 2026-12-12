@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset='utf-8'><style>
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block');
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1200px; height: 740px; background: #000; }
+body { font-family: Geist, Inter, 'Segoe UI', sans-serif; color: #ededed; -webkit-font-smoothing: antialiased; }
+.card { position: absolute; inset: 14px; border-radius: 26px; background: #0a0a0a; border: 1px solid #1c1c1c;
+        padding: 46px 56px 26px; display: flex; flex-direction: column; }
+h1 { font-size: 36px; font-weight: 500; letter-spacing: -0.035em; line-height: 1.12; }
+h1 .dim { color: #6e6e6e; }
+.mono { font-family: 'Geist Mono', ui-monospace, Consolas, monospace; letter-spacing: -0.01em; }
+.foot { font-size: 12.5px; color: #5c5c5c; display: flex; justify-content: space-between; margin-top: auto; padding-top: 20px; }
+.pill { display: inline-flex; align-items: center; white-space: nowrap; font-size: 13px; font-weight: 600; letter-spacing: -0.01em;
+        border-radius: 999px; padding: 4px 11px; }
+.pill.w { color: #0a0a0a; background: #fff; box-shadow: 0 0 18px rgba(255,255,255,.22); }
+.pill.r { color: #0a0a0a; background: #ff6b84; box-shadow: 0 0 18px rgba(255,70,100,.35); }
+.pill.o { color: #9a9a9a; border: 1px solid #2c2c2c; }
+
+.grid { margin-top: 34px; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 14px; flex: 1; }
+.t { border-radius: 18px; background: #111; border: 1px solid #1f1f1f; padding: 20px 22px; display: flex; flex-direction: column; }
+.t .pill { align-self: flex-start; font-size: 11.5px; padding: 3px 10px; letter-spacing: .04em; }
+.t .n { font-size: 21px; color: #fff; margin-top: auto; padding-top: 18px; }
+.t .d { font-size: 15px; color: #7a7a7a; margin-top: 7px; line-height: 1.35; letter-spacing: -0.01em; }
+.t.hero { border-color: #3a3a3a; box-shadow: 0 0 0 1px rgba(255,255,255,.18), 0 0 40px rgba(255,255,255,.06); }
+.t.hero .d { color: #bdbdbd; }
+</style></head><body><div class='card'><h1>Nine tools, one house<br><span class='dim'>the model touches the home only through these</span></h1><div class='grid'><div class='t'><span class='pill o'>READ</span><div class='n mono'>ha_get_states</div><div class='d'>Every device in the house, by area or domain</div></div><div class='t'><span class='pill o'>READ</span><div class='n mono'>ha_get_config</div><div class='d'>Existing automations, clock, sun, error log</div></div><div class='t'><span class='pill o'>READ</span><div class='n mono'>ha_search_docs</div><div class='d'>Home Assistant 2026 docs, indexed offline</div></div><div class='t'><span class='pill o'>ACT</span><div class='n mono'>ha_call_service</div><div class='d'>Switch a device in the virtual home</div></div><div class='t'><span class='pill o'>VERIFY</span><div class='n mono'>ha_validate_yaml</div><div class='d'>Check YAML against the 2026.12 rules</div></div><div class='t'><span class='pill o'>VERIFY</span><div class='n mono'>ha_simulate_yaml</div><div class='d'>Replay the public timelines in under 10 ms</div></div><div class='t'><span class='pill o'>VERIFY</span><div class='n mono'>ha_render_template</div><div class='d'>Render a Jinja template against the house</div></div><div class='t hero'><span class='pill w'>ASK</span><div class='n mono'>ha_ask_user</div><div class='d'>Clarify, or warn before a risky action</div></div><div class='t'><span class='pill o'>SUBMIT</span><div class='n mono'>ha_submit_result</div><div class='d'>YAML, a refusal, or missing devices</div></div></div><div class='foot'><span>HomeGuard-HA · Halo GRPO</span><span>up to 12 turns · 5 tool calls a turn</span></div></div></body></html>

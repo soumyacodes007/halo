@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><title>HomeGuard architecture</title>
+<style>
+@font-face { font-family: Excalifont; src: url(https://unpkg.com/@excalidraw/excalidraw@0.18.0/dist/prod/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2) format('woff2'); }
+html, body { margin: 0; background: #fff; }
+svg { display: block; width: 100%; height: auto; }
+text { font-family: Excalifont, 'Comic Sans MS', cursive; fill: #1e1e1e; }
+</style>
+<script src="https://unpkg.com/roughjs@4.6.6/bundled/rough.js"></script></head><body>
+<svg id="s" viewBox="0 0 1500 465" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+const D = {"boxes": [[30, 170, 190, 110, "House + request", "devices, clock, sun", "#ffec99"], [270, 170, 190, 110, "gpt-oss-20b", "on vLLM", "#b2f2bb"], [510, 170, 190, 110, "9 tools", "read \u00b7 act \u00b7 verify \u00b7 ask", "#a5d8ff"], [750, 170, 200, 110, "Simulator", "< 10 ms a replay", "#a5d8ff"], [1000, 150, 210, 70, "Code grader", "weight 1.0", "#b2f2bb"], [1000, 230, 210, 70, "White Circle", "weight 0.2", "#d0bfff"], [1260, 170, 210, 110, "GRPO update", "Halo \u00b7 LoRA r64", "#ffd8a8"]], "frames": [], "arrows": [[[[220, 225], [270, 225]], null, null], [[[460, 225], [510, 225]], null, null], [[[700, 225], [750, 225]], null, null], [[[950, 205], [1000, 185]], null, null], [[[950, 245], [1000, 265]], null, null], [[[1210, 185], [1260, 210]], null, null], [[[1210, 265], [1260, 240]], null, null], [[[1365, 280], [1365, 400], [365, 400], [365, 280]], "new weights over NCCL, every step", [865, 430]]], "notes": [[850, 318, "agrees with real HA on 1,521 / 1,521 checks"]], "title": "One training step", "sub": "the model only acts through tools; two judges score the episode"}, s = document.getElementById('s'), rc = rough.svg(s), NS = 'http://www.w3.org/2000/svg';
+let seed = 3;
+const o = x => Object.assign({ roughness: 1, bowing: 1, stroke: '#1e1e1e', strokeWidth: 2, seed: seed++ }, x);
+function rr(x, y, w, h, r) { return `M${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h - r} Q${x + w},${y + h} ${x + w - r},${y + h} H${x + r} Q${x},${y + h} ${x},${y + h - r} V${y + r} Q${x},${y} ${x + r},${y} Z`; }
+function text(x, y, str, size, opts = {}) { const t = document.createElementNS(NS, 'text'); t.setAttribute('x', x); t.setAttribute('y', y);
+  t.setAttribute('font-size', size); t.setAttribute('text-anchor', opts.anchor || 'middle'); if (opts.fill) t.style.fill = opts.fill;
+  if (opts.bg) t.setAttribute('paint-order', 'stroke'), t.style.stroke = '#fff', t.style.strokeWidth = 8, t.style.strokeLinejoin = 'round';
+  t.textContent = str; s.appendChild(t); }
+function draw() {
+  text(40, 70, D.title, 38, { anchor: 'start' });
+  text(40, 105, D.sub, 20, { anchor: 'start', fill: '#868e96' });
+  (D.notes || []).forEach(([x, y, t]) => text(x, y, t, 16, { fill: '#495057', bg: true }));
+  D.frames.forEach(([x, y, w, h, t]) => { s.appendChild(rc.path(rr(x, y, w, h, 16), o({ stroke: '#868e96', strokeWidth: 1.5, strokeLineDash: [10, 8] })));
+    text(x + 16, y + 30, t, 20, { anchor: 'start', fill: '#495057' }); });
+  D.boxes.forEach(([x, y, w, h, t, sub, fill]) => {
+    s.appendChild(rc.path(rr(x, y, w, h, 12), o({ fill, fillStyle: 'solid' })));
+    text(x + w / 2, y + h / 2 - 3, t, w < 200 ? 21 : 24); text(x + w / 2, y + h / 2 + 23, sub, 15, { fill: '#495057' }); });
+  D.arrows.forEach(([pts, label, at]) => {
+    s.appendChild(rc.linearPath(pts, o({ strokeWidth: 2 })));
+    const [a, b] = pts.slice(-2), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 16;
+    [0.45, -0.45].forEach(d => s.appendChild(rc.line(b[0], b[1], b[0] - L * Math.cos(ang + d), b[1] - L * Math.sin(ang + d), o({ strokeWidth: 2, roughness: .6 }))));
+    if (label) text(at[0], at[1], label, 17, { bg: true }); });
+}
+document.fonts.load('24px Excalifont').then(draw, draw);
+</script></body></html>

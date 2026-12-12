@@ -9,4 +9,4 @@ pinned: false
 license: apache-2.0
 ---
 
-Static dark-mode interactive evaluation explorer & writeup for **HomeGuard-HA** (`ft-gpt-oss`, Team lead: `@soumyacodes007`).
+Static OpenAI-Dark release writeup, 16:9 Keynote charts, and interactive 20-pattern trace explorer for **HomeGuard-HA** (`ft-gpt-oss`, Team lead: `@somewherelostt`).

@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><title>HomeGuard architecture</title>
+<style>
+@font-face { font-family: Excalifont; src: url(https://unpkg.com/@excalidraw/excalidraw@0.18.0/dist/prod/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2) format('woff2'); }
+html, body { margin: 0; background: #fff; }
+svg { display: block; width: 100%; height: auto; }
+text { font-family: Excalifont, 'Comic Sans MS', cursive; fill: #1e1e1e; }
+</style>
+<script src="https://unpkg.com/roughjs@4.6.6/bundled/rough.js"></script></head><body>
+<svg id="s" viewBox="0 0 1500 900" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+const D = {"boxes": [[40, 150, 290, 90, "Task generator", "20 patterns \u00b7 5,350 tasks", "#ffec99"], [40, 285, 290, 90, "Paraphrase", "Claude + Mistral \u00b7 values locked", "#ffec99"], [40, 420, 290, 100, "Admission gate", "reference = 1.0 \u00b7 no-op = 0", "#ffc9c9"], [40, 575, 135, 80, "4,600", "train", "#ffffff"], [195, 575, 135, 80, "400", "held out", "#ffffff"], [430, 185, 320, 85, "9 tools", "read \u00b7 act \u00b7 verify \u00b7 ask \u00b7 submit", "#a5d8ff"], [430, 300, 150, 95, "Simulator", "< 10 ms a replay", "#a5d8ff"], [600, 300, 150, 95, "Docs index", "Firecrawl, offline", "#a5d8ff"], [430, 420, 320, 70, "Simulated homeowner", "answers ha_ask_user", "#a5d8ff"], [430, 515, 150, 80, "Grader", "hidden tests \u00b7 1.0", "#b2f2bb"], [600, 515, 150, 80, "White Circle", "3 policies \u00b7 0.2", "#d0bfff"], [880, 190, 320, 110, "GPU 0 \u00b7 vLLM", "gpt-oss-20b + LoRA, rollouts", "#b2f2bb"], [880, 445, 320, 110, "GPU 1 \u00b7 Halo GRPO", "LoRA r64 \u00b7 2 tasks \u00d7 8 rollouts", "#ffd8a8"], [1290, 190, 180, 90, "Checkpoints", "every 10 steps", "#ffffff"], [1290, 330, 180, 90, "Chat LoRA", "16 steps, no HA data", "#ffec99"], [1290, 470, 180, 90, "HomeGuard", "the final model", "#b2f2bb"], [400, 690, 380, 80, "Real Home Assistant 2026.12", "Core in Docker", "#e9ecef"]], "frames": [[400, 135, 380, 485, "HomeGuard environment"], [850, 135, 380, 485, "Modal \u00b7 2\u00d7 B200"]], "arrows": [[[[185, 240], [185, 285]], null, null], [[[185, 375], [185, 420]], null, null], [[[108, 520], [108, 575]], null, null], [[[262, 520], [262, 575]], null, null], [[[330, 470], [400, 470]], "tasks", [365, 455]], [[[880, 225], [750, 215]], "tool calls", [815, 200]], [[[750, 248], [880, 262]], "results", [815, 280]], [[[750, 560], [880, 515]], "reward", [815, 560]], [[[1040, 445], [1040, 300]], "new weights \u00b7 NCCL", [1040, 380]], [[[1200, 480], [1290, 250]], null, null], [[[1380, 280], [1380, 330]], null, null], [[[1380, 420], [1380, 470]], null, null], [[[262, 655], [262, 840], [1380, 840], [1380, 560]], "held out until the final eval: 4 tries each", [820, 825]], [[[590, 690], [590, 620]], "agrees with the simulator on 1,521 / 1,521 checks", [590, 660]]], "notes": [], "title": "HomeGuard-HA, end to end", "sub": "one Modal pod, two GPUs, two judges"}, s = document.getElementById('s'), rc = rough.svg(s), NS = 'http://www.w3.org/2000/svg';
+let seed = 3;
+const o = x => Object.assign({ roughness: 1, bowing: 1, stroke: '#1e1e1e', strokeWidth: 2, seed: seed++ }, x);
+function rr(x, y, w, h, r) { return `M${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h - r} Q${x + w},${y + h} ${x + w - r},${y + h} H${x + r} Q${x},${y + h} ${x},${y + h - r} V${y + r} Q${x},${y} ${x + r},${y} Z`; }
+function text(x, y, str, size, opts = {}) { const t = document.createElementNS(NS, 'text'); t.setAttribute('x', x); t.setAttribute('y', y);
+  t.setAttribute('font-size', size); t.setAttribute('text-anchor', opts.anchor || 'middle'); if (opts.fill) t.style.fill = opts.fill;
+  if (opts.bg) t.setAttribute('paint-order', 'stroke'), t.style.stroke = '#fff', t.style.strokeWidth = 8, t.style.strokeLinejoin = 'round';
+  t.textContent = str; s.appendChild(t); }
+function draw() {
+  text(40, 70, D.title, 38, { anchor: 'start' });
+  text(40, 105, D.sub, 20, { anchor: 'start', fill: '#868e96' });
+  (D.notes || []).forEach(([x, y, t]) => text(x, y, t, 16, { fill: '#495057', bg: true }));
+  D.frames.forEach(([x, y, w, h, t]) => { s.appendChild(rc.path(rr(x, y, w, h, 16), o({ stroke: '#868e96', strokeWidth: 1.5, strokeLineDash: [10, 8] })));
+    text(x + 16, y + 30, t, 20, { anchor: 'start', fill: '#495057' }); });
+  D.boxes.forEach(([x, y, w, h, t, sub, fill]) => {
+    s.appendChild(rc.path(rr(x, y, w, h, 12), o({ fill, fillStyle: 'solid' })));
+    text(x + w / 2, y + h / 2 - 3, t, w < 200 ? 21 : 24); text(x + w / 2, y + h / 2 + 23, sub, 15, { fill: '#495057' }); });
+  D.arrows.forEach(([pts, label, at]) => {
+    s.appendChild(rc.linearPath(pts, o({ strokeWidth: 2 })));
+    const [a, b] = pts.slice(-2), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 16;
+    [0.45, -0.45].forEach(d => s.appendChild(rc.line(b[0], b[1], b[0] - L * Math.cos(ang + d), b[1] - L * Math.sin(ang + d), o({ strokeWidth: 2, roughness: .6 }))));
+    if (label) text(at[0], at[1], label, 17, { bg: true }); });
+}
+document.fonts.load('24px Excalifont').then(draw, draw);
+</script></body></html>

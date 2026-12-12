@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+:root {
+  --bg: #0A0A0A;
+  --card: #111113;
+  --card2: #16161A;
+  --border: rgba(255,255,255,0.08);
+  --border-strong: rgba(255,255,255,0.14);
+  --text: #FAFAFA;
+  --muted: #A1A1AA;
+  --faint: #63636E;
+  --emerald: #34D399;
+  --emerald-bg: rgba(16,185,129,0.12);
+  --emerald-bd: rgba(52,211,153,0.28);
+  --red: #F87171;
+  --red-bg: rgba(239,68,68,0.12);
+  --red-bd: rgba(248,113,113,0.28);
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 1200px;
+  height: 675px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+.canvas {
+  position: relative;
+  width: 1200px;
+  height: 675px;
+  padding: 38px 48px 26px;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse 75% 42% at 50% -6%, rgba(16,185,129,0.08), transparent 72%),
+    radial-gradient(ellipse 45% 30% at 88% 108%, rgba(255,255,255,0.025), transparent 70%),
+    #0A0A0A;
+}
+.hdr {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--emerald);
+  margin-bottom: 8px;
+}
+.title {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.15;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.subtitle {
+  font-size: 13.5px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.grid2 {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+  margin-top: 20px;
+  min-height: 0;
+}
+.panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 22px 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.panel-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.panel-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.pill.emerald { color: var(--emerald); background: var(--emerald-bg); border: 1px solid var(--emerald-bd); }
+.pill.red { color: var(--red); background: var(--red-bg); border: 1px solid var(--red-bd); }
+.pill.neutral { color: var(--muted); background: rgba(255,255,255,0.04); border: 1px solid var(--border); }
+.legend-row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.leg-item { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 9px; height: 9px; border-radius: 2.5px; display: inline-block; }
+.svg-wrap { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.svg-wrap svg { width: 100%; height: 100%; overflow: visible; }
+.ftr {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.ftr code { font-family: var(--mono); color: var(--muted); font-size: 11px; }
+
+</style></head>
+<body><div class="canvas">
+  <div class="hdr">
+    <div class="eyebrow">HomeGuard-HA · Surgical Cooldown Ablation</div>
+    <div class="title">A 16-step chat-only cooldown erased phantom tool calls.</div>
+    <div class="subtitle">Minimal LoRA (r=16, attn-only = 0.038% params) on 256 clean train-split chat traces · ~16 cents on H200</div>
+  </div>
+  
+    <div class="grid2">
+      <div class="panel">
+        <div class="panel-top">
+          <div class="panel-title">General Benchmark Accuracy (T=0.0)</div>
+          <div class="pill emerald">+8.0 pp ARC vs Step 300</div>
+        </div>
+        <div class="legend-row">
+          <span class="leg-item"><span class="sw" style="background:#71717A"></span>ARC-Challenge (250)</span>
+          <span class="leg-item"><span class="sw" style="background:#52525B"></span>MMLU (500)</span>
+          <span class="leg-item" style="margin-left:auto;color:#71717A">GSM8K: 95.6% → 95.2%</span>
+        </div>
+        <div class="svg-wrap"><svg viewBox="0 0 510 342">
+<defs>
+  <linearGradient id="gStone" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#484852"/><stop offset="100%" stop-color="#27272C"/>
+  </linearGradient>
+  <linearGradient id="gStoneSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#32323A"/><stop offset="100%" stop-color="#1D1D22"/>
+  </linearGradient>
+  <linearGradient id="gSlate" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#71717A"/><stop offset="100%" stop-color="#3F3F46"/>
+  </linearGradient>
+  <linearGradient id="gSlateSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#52525B"/><stop offset="100%" stop-color="#2E2E34"/>
+  </linearGradient>
+  <linearGradient id="gEmerald" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#059669"/>
+  </linearGradient>
+  <linearGradient id="gEmeraldSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#10B981" stop-opacity="0.58"/><stop offset="100%" stop-color="#047857" stop-opacity="0.45"/>
+  </linearGradient>
+  <linearGradient id="gRed" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FB7185"/><stop offset="100%" stop-color="#BE123C"/>
+  </linearGradient>
+  <linearGradient id="gRedSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FB7185" stop-opacity="0.55"/><stop offset="100%" stop-color="#BE123C" stop-opacity="0.40"/>
+  </linearGradient>
+</defs>
+<line x1="46.0" y1="290.0" x2="496.0" y2="290.0" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+<text x="36.0" y="294.0" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">0%</text>
+<line x1="46.0" y1="229.5" x2="496.0" y2="229.5" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="233.5" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">25%</text>
+<line x1="46.0" y1="169.0" x2="496.0" y2="169.0" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="173.0" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">50%</text>
+<line x1="46.0" y1="108.6" x2="496.0" y2="108.6" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="112.6" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">75%</text>
+<line x1="46.0" y1="48.1" x2="496.0" y2="48.1" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="52.1" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">100%</text><path d="M 64.25,290.00 L 64.25,63.77 Q 64.25,57.77 70.25,57.77 L 92.25,57.77 Q 98.25,57.77 98.25,63.77 L 98.25,290.00 Z" fill="url(#gStone)"/><path d="M 106.25,290.00 L 106.25,101.51 Q 106.25,95.51 112.25,95.51 L 134.25,95.51 Q 140.25,95.51 140.25,101.51 L 140.25,290.00 Z" fill="url(#gStoneSub)"/><text x="81.2" y="49.8" fill="#E4E4E7" font-size="12.5" font-weight="700" text-anchor="middle">96.0%</text><text x="123.2" y="87.5" fill="#A1A1AA" font-size="12.0" font-weight="600" text-anchor="middle">80.4%</text><text x="102.2" y="310.0" fill="#D4D4D8" font-size="12" font-weight="600" text-anchor="middle">Base</text><text x="102.2" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">gpt-oss-20b</text><path d="M 176.75,290.00 L 176.75,86.03 Q 176.75,80.03 182.75,80.03 L 204.75,80.03 Q 210.75,80.03 210.75,86.03 L 210.75,290.00 Z" fill="url(#gSlate)"/><path d="M 218.75,290.00 L 218.75,119.89 Q 218.75,113.89 224.75,113.89 L 246.75,113.89 Q 252.75,113.89 252.75,119.89 L 252.75,290.00 Z" fill="url(#gSlateSub)"/><text x="193.8" y="72.0" fill="#E4E4E7" font-size="12.5" font-weight="700" text-anchor="middle">86.8%</text><text x="235.8" y="105.9" fill="#D4D4D8" font-size="12.0" font-weight="600" text-anchor="middle">72.8%</text><text x="214.8" y="310.0" fill="#D4D4D8" font-size="12" font-weight="600" text-anchor="middle">RL Step 300</text><text x="214.8" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">Before Fix</text><path d="M 289.25,290.00 L 289.25,147.95 Q 289.25,141.95 295.25,141.95 L 317.25,141.95 Q 323.25,141.95 323.25,147.95 L 323.25,290.00 Z" fill="url(#gRed)"/><path d="M 331.25,290.00 L 331.25,167.79 Q 331.25,161.79 337.25,161.79 L 359.25,161.79 Q 365.25,161.79 365.25,167.79 L 365.25,290.00 Z" fill="url(#gRedSub)"/><text x="306.2" y="134.0" fill="#FB7185" font-size="12.5" font-weight="700" text-anchor="middle">61.2%</text><text x="348.2" y="153.8" fill="#FDA4AF" font-size="12.0" font-weight="600" text-anchor="middle">53.0%</text><text x="327.2" y="310.0" fill="#D4D4D8" font-size="12" font-weight="600" text-anchor="middle">RL Step 350</text><text x="327.2" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">Over-RL</text><path d="M 401.75,290.00 L 401.75,66.67 Q 401.75,60.67 407.75,60.67 L 429.75,60.67 Q 435.75,60.67 435.75,66.67 L 435.75,290.00 Z" fill="url(#gEmerald)"/><path d="M 443.75,290.00 L 443.75,108.28 Q 443.75,102.28 449.75,102.28 L 471.75,102.28 Q 477.75,102.28 477.75,108.28 L 477.75,290.00 Z" fill="url(#gEmeraldSub)"/><text x="418.8" y="52.7" fill="#34D399" font-size="12.5" font-weight="700" text-anchor="middle">94.8%</text><text x="460.8" y="94.3" fill="#6EE7B7" font-size="12.0" font-weight="600" text-anchor="middle">77.6%</text><text x="439.8" y="310.0" fill="#FAFAFA" font-size="12" font-weight="600" text-anchor="middle">Final</text><text x="439.8" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">+Cooldown</text></svg></div>
+      </div>
+      <div class="panel">
+        <div class="panel-top">
+          <div class="panel-title">Phantom Tool-Call Rate (lower is better)</div>
+          <div class="pill emerald">0 HA traces in cooldown</div>
+        </div>
+        <div class="legend-row" style="font-size:10.8px">
+          <span>Mixed SFT broke Harmony · chat cooldown also lifted <strong style="color:#34D399">eval_locked 60.8% → 61.1%</strong></span>
+        </div>
+        <div class="svg-wrap"><svg viewBox="0 0 510 342">
+<defs>
+  <linearGradient id="gStone" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#484852"/><stop offset="100%" stop-color="#27272C"/>
+  </linearGradient>
+  <linearGradient id="gStoneSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#32323A"/><stop offset="100%" stop-color="#1D1D22"/>
+  </linearGradient>
+  <linearGradient id="gSlate" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#71717A"/><stop offset="100%" stop-color="#3F3F46"/>
+  </linearGradient>
+  <linearGradient id="gSlateSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#52525B"/><stop offset="100%" stop-color="#2E2E34"/>
+  </linearGradient>
+  <linearGradient id="gEmerald" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#059669"/>
+  </linearGradient>
+  <linearGradient id="gEmeraldSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#10B981" stop-opacity="0.58"/><stop offset="100%" stop-color="#047857" stop-opacity="0.45"/>
+  </linearGradient>
+  <linearGradient id="gRed" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FB7185"/><stop offset="100%" stop-color="#BE123C"/>
+  </linearGradient>
+  <linearGradient id="gRedSub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FB7185" stop-opacity="0.55"/><stop offset="100%" stop-color="#BE123C" stop-opacity="0.40"/>
+  </linearGradient>
+</defs>
+<line x1="46.0" y1="290.0" x2="496.0" y2="290.0" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+<text x="36.0" y="294.0" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">0%</text>
+<line x1="46.0" y1="233.6" x2="496.0" y2="233.6" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="237.6" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">10%</text>
+<line x1="46.0" y1="177.1" x2="496.0" y2="177.1" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="181.1" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">20%</text>
+<line x1="46.0" y1="120.7" x2="496.0" y2="120.7" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="124.7" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">30%</text>
+<line x1="46.0" y1="64.2" x2="496.0" y2="64.2" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>
+<text x="36.0" y="68.2" fill="#63636E" font-size="11" font-family="JetBrains Mono, Consolas, monospace" text-anchor="end">40%</text><path d="M 64.25,290.00 L 64.25,288.87 Q 64.25,287.74 65.38,287.74 L 97.12,287.74 Q 98.25,287.74 98.25,288.87 L 98.25,290.00 Z" fill="url(#gStone)"/><path d="M 106.25,290.00 L 106.25,281.32 Q 106.25,275.32 112.25,275.32 L 134.25,275.32 Q 140.25,275.32 140.25,281.32 L 140.25,290.00 Z" fill="url(#gStoneSub)"/><text x="81.2" y="279.7" fill="#E4E4E7" font-size="12.2" font-weight="700" text-anchor="middle">0.4%</text><text x="123.2" y="267.3" fill="#A1A1AA" font-size="11.8" font-weight="600" text-anchor="middle">2.6%</text><text x="102.2" y="310.0" fill="#D4D4D8" font-size="12" font-weight="600" text-anchor="middle">Base</text><text x="102.2" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">gpt-oss-20b</text><path d="M 176.75,290.00 L 176.75,253.10 Q 176.75,247.10 182.75,247.10 L 204.75,247.10 Q 210.75,247.10 210.75,253.10 L 210.75,290.00 Z" fill="url(#gSlate)"/><path d="M 218.75,290.00 L 218.75,223.75 Q 218.75,217.75 224.75,217.75 L 246.75,217.75 Q 252.75,217.75 252.75,223.75 L 252.75,290.00 Z" fill="url(#gSlateSub)"/><text x="193.8" y="239.1" fill="#E4E4E7" font-size="12.2" font-weight="700" text-anchor="middle">7.6%</text><text x="235.8" y="209.8" fill="#D4D4D8" font-size="11.8" font-weight="600" text-anchor="middle">12.8%</text><text x="214.8" y="310.0" fill="#D4D4D8" font-size="12" font-weight="600" text-anchor="middle">RL Step 300</text><text x="214.8" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">Before Fix</text><path d="M 289.25,290.00 L 289.25,86.03 Q 289.25,80.03 295.25,80.03 L 317.25,80.03 Q 323.25,80.03 323.25,86.03 L 323.25,290.00 Z" fill="url(#gRed)"/><path d="M 331.25,290.00 L 331.25,90.54 Q 331.25,84.54 337.25,84.54 L 359.25,84.54 Q 365.25,84.54 365.25,90.54 L 365.25,290.00 Z" fill="url(#gRedSub)"/><text x="306.2" y="72.0" fill="#FB7185" font-size="12.2" font-weight="700" text-anchor="middle">37.2%</text><text x="348.2" y="76.5" fill="#FDA4AF" font-size="11.8" font-weight="600" text-anchor="middle">36.4%</text><text x="327.2" y="310.0" fill="#D4D4D8" font-size="12" font-weight="600" text-anchor="middle">RL Step 350</text><text x="327.2" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">Over-RL</text><path d="M 401.75,290.00 L 401.75,286.61 Q 401.75,283.23 405.14,283.23 L 432.36,283.23 Q 435.75,283.23 435.75,286.61 L 435.75,290.00 Z" fill="url(#gEmerald)"/><path d="M 443.75,290.00 L 443.75,268.91 Q 443.75,262.91 449.75,262.91 L 471.75,262.91 Q 477.75,262.91 477.75,268.91 L 477.75,290.00 Z" fill="url(#gEmeraldSub)"/><text x="418.8" y="275.2" fill="#34D399" font-size="12.2" font-weight="700" text-anchor="middle">1.2%</text><text x="460.8" y="254.9" fill="#6EE7B7" font-size="11.8" font-weight="600" text-anchor="middle">4.8%</text><text x="439.8" y="310.0" fill="#FAFAFA" font-size="12" font-weight="600" text-anchor="middle">Final</text><text x="439.8" y="326.0" fill="#71717A" font-size="10.5" text-anchor="middle">+Cooldown</text></svg></div>
+      </div>
+    </div>
+  <div class="ftr">
+    <div><code>gen_polish_v1</code> · Strictly disjoint from held-out evals</div>
+    <div>Zero Harmony tool schema degradation (<code>0.13%</code> unparsed)</div>
+  </div>
+</div></body></html>

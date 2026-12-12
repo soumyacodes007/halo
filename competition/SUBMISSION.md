@@ -5,7 +5,7 @@
 - Track: `ft-gpt-oss`
 - Model: `openai/gpt-oss-20b` (`unsloth/gpt-oss-20b-BF16`)
 - Best-use tracks: `modal`, `firecrawl`
-- Team lead: `@soumyacodes007`
+- Team lead: `@somewherelostt`
 - Branch of the public fork that holds the final code: `work`
 - Final model checkpoint: `somewherelostt/homeguard-ha-gptoss-20b`
 - Dataset & eval artifacts: `somewherelostt/homeguard-ha-v3`

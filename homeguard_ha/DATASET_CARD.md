@@ -18,7 +18,7 @@ pretty_name: HomeGuard-HA v3
 
 # HomeGuard-HA v3 Dataset & Evaluation Artifacts
 
-**Built for the White Circle Halo Competition (`ft-gpt-oss` track)** — Team lead: `@soumyacodes007`
+**Built for the White Circle Halo Competition (`ft-gpt-oss` track)** — Team lead: `@somewherelostt`
 
 `somewherelostt/homeguard-ha-v3` contains the complete training pool, disjoint held-out evaluation splits, synthetic general-capability cooldown data, and all milestone evaluation reports & episode traces for **HomeGuard-HA** (`somewherelostt/homeguard-ha-gptoss-20b`).
 

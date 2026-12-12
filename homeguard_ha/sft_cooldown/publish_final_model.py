@@ -40,7 +40,7 @@ tags:
 
 # HomeGuard-HA (`gpt-oss-20b` RL + Surgical SFT Cooldown)
 
-**Built for the White Circle Halo Competition (`ft-gpt-oss` track)** — Team lead: `@soumyacodes007`
+**Built for the White Circle Halo Competition (`ft-gpt-oss` track)** — Team lead: `@somewherelostt`
 
 `somewherelostt/homeguard-ha-gptoss-20b` (`HomeGuard-Final`) is a local-first, safety-aligned **Home Assistant `2026.12` multi-turn operator** post-trained from `openai/gpt-oss-20b` (`unsloth/gpt-oss-20b-BF16`) using **Halo 1.3.0 Environmental GRPO**, a **two-stage capability + safety curriculum**, and a **surgical 16-step general-chat LoRA cooldown (`gen_polish_v1`)** merged in pure BF16.
 
