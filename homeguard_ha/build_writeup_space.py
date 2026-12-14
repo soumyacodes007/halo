@@ -235,142 +235,241 @@ HTML_TEMPLATE = """<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>HomeGuard-HA — White Circle Halo Competition</title>
+<title>HomeGuard: Interactive Explorer &amp; Writeup — White Circle Halo Competition</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600&family=Geist+Mono:wght@400;500&family=Inter:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
   :root {
-    --bg: #0A0A0A;
-    --surface: #111113;
-    --surface2: #16161A;
-    --border: rgba(255,255,255,0.08);
-    --border-hi: rgba(255,255,255,0.16);
-    --text: #FAFAFA;
-    --body: #D4D4D8;
-    --muted: #A1A1AA;
-    --faint: #71717A;
-    --emerald: #34D399;
-    --emerald-bg: rgba(16,185,129,0.12);
-    --emerald-bd: rgba(52,211,153,0.28);
-    --red: #F87171;
-    --red-bg: rgba(239,68,68,0.12);
-    --red-bd: rgba(248,113,113,0.28);
-    --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+    color-scheme: light;
+    --bg: oklch(96.72% 0 0);
+    --fg: oklch(21.78% 0 0);
+    --card: oklch(100% 0 0);
+    --primary: oklch(48.49% 0.2911 264.12);
+    --primary-soft: oklch(48.49% 0.2911 264.12 / 0.08);
+    --primary-bd: oklch(48.49% 0.2911 264.12 / 0.28);
+    --muted: oklch(93.1% 0 0);
+    --muted-fg: oklch(49.97% 0 0);
+    --border: oklch(90.5% 0 0);
+    --border-hi: oklch(80% 0 0);
+    --amber: oklch(81.97% 0.1706 78.47);
+    --amber-soft: oklch(97.63% 0.0313 91.02);
+    --amber-bd: oklch(81.97% 0.1706 78.47 / 0.45);
+    --destructive: oklch(57.7% 0.245 27.325);
+    --destructive-soft: oklch(57.7% 0.245 27.325 / 0.09);
+    --emerald: #047857;
+    --emerald-soft: rgba(4, 120, 87, 0.08);
+    --radius: 12px;
+    --font-display: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   html, body {
     margin: 0;
     padding: 0;
     background: var(--bg);
-    color: var(--text);
-    font-family: var(--sans);
-    line-height: 1.65;
+    color: var(--fg);
+    font-family: var(--font-sans);
+    line-height: 1.68;
     -webkit-font-smoothing: antialiased;
     font-variant-numeric: tabular-nums;
   }
-  a { color: var(--emerald); text-decoration: none; }
+  a { color: var(--primary); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  .hero-glow {
-    background: radial-gradient(ellipse 70% 45% at 50% -10%, rgba(16,185,129,0.09), transparent 72%);
+
+  .page { min-height: 100vh; }
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 760px) minmax(0, 1fr);
+    padding: 40px 20px 0;
   }
-  .col { max-width: 820px; margin: 0 auto; padding: 0 24px; }
-  .wide { max-width: 1020px; margin: 0 auto; padding: 0 24px; }
-  header.hero { padding: 64px 0 36px; border-bottom: 1px solid var(--border); }
-  .meta-line {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--muted);
-    letter-spacing: 0.04em;
-    margin-bottom: 16px;
+  .toc-column {
+    justify-self: end;
+    width: 210px;
+    margin-right: 36px;
+    display: block;
+  }
+  @media (max-width: 1140px) {
+    .layout { grid-template-columns: minmax(0, 1fr); padding: 24px 16px 0; }
+    .toc-column { display: none; }
+  }
+  .toc {
+    position: sticky;
+    top: 40px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+    padding: 2px 4px 2px 2px;
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .toc-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-fg);
+    margin: 0 0 10px;
+    font-weight: 500;
+  }
+  .toc ol { list-style: none; margin: 0; padding: 0; }
+  .toc li { margin: 0 0 7px; }
+  .toc a { color: var(--muted-fg); transition: color 0.12s; display: block; }
+  .toc a:hover { color: var(--primary); text-decoration: none; }
+
+  .reading-column {
+    width: 100%;
+    min-width: 0;
+    max-width: 760px;
+    margin-inline: auto;
+  }
+  .article { overflow-wrap: break-word; }
+
+  .eyebrow-bar {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
     align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted-fg);
+    margin-bottom: 28px;
   }
-  .meta-tag { color: var(--emerald); font-weight: 600; }
+  .eyebrow-tag { color: var(--primary); font-weight: 500; }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    color: var(--fg);
+    font-weight: 600;
+    text-wrap: balance;
+  }
   h1 {
-    font-size: clamp(32px, 4.5vw, 48px);
-    line-height: 1.08;
-    letter-spacing: -0.032em;
-    font-weight: 700;
-    margin: 0 0 18px;
+    font-size: clamp(2rem, 1.4rem + 2.4vw, 2.75rem);
+    line-height: 1.1;
+    margin: 0 0 14px;
   }
-  .lead { font-size: 18px; line-height: 1.55; color: var(--body); margin: 0 0 26px; font-weight: 400; }
-  .link-row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .byline {
+    font-size: 14.5px;
+    color: var(--muted-fg);
+    margin: 0 0 20px;
+  }
+  .byline strong { color: var(--fg); }
+  .lead {
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--fg);
+    margin: 0 0 24px;
+  }
+  .link-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; }
   .link-pill {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 12px;
     padding: 7px 14px;
     border-radius: 999px;
     border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text);
-    transition: border-color 0.15s, background 0.15s;
+    background: var(--card);
+    color: var(--fg);
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
   }
-  .link-pill:hover { border-color: var(--border-hi); background: var(--surface2); text-decoration: none; }
-  .link-pill.primary { border-color: var(--emerald-bd); background: var(--emerald-bg); color: var(--emerald); }
+  .link-pill:hover { border-color: var(--border-hi); background: var(--muted); text-decoration: none; }
+  .link-pill.primary {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: #FFFFFF;
+    font-weight: 500;
+  }
+  .link-pill.primary:hover { opacity: 0.92; background: var(--primary); }
 
   .kpi-strip {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    margin: 34px 0 42px;
+    gap: 12px;
+    margin: 0 0 36px;
   }
-  @media (max-width: 780px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .kpi {
-    background: var(--surface);
+    background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 18px 18px 16px;
+    border-radius: var(--radius);
+    padding: 16px 16px 14px;
   }
-  .kpi-l { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); }
-  .kpi-v { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; margin: 6px 0 4px; color: var(--text); }
-  .kpi-v.em { color: var(--emerald); }
-  .kpi-s { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+  .kpi-l {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted-fg);
+  }
+  .kpi-v {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    margin: 6px 0 4px;
+    color: var(--fg);
+  }
+  .kpi-v.em { color: var(--primary); }
+  .kpi-s { font-size: 12px; color: var(--muted-fg); line-height: 1.4; }
+  .kpi-s strong { color: var(--fg); }
 
   h2 {
-    font-size: 26px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    margin: 56px 0 14px;
-    color: var(--text);
+    font-size: 24px;
+    margin: 48px 0 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
   }
-  h3 { font-size: 17px; font-weight: 600; margin: 28px 0 8px; color: var(--text); }
-  p, li { color: var(--body); font-size: 15.5px; }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  p, li { color: var(--fg); font-size: 15.5px; }
   ul { padding-left: 20px; }
-  li { margin-bottom: 10px; }
+  li { margin-bottom: 9px; }
   code {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 13px;
-    background: rgba(255,255,255,0.06);
+    background: var(--muted);
     padding: 2px 6px;
     border-radius: 5px;
-    color: var(--text);
+    color: var(--fg);
   }
   pre {
-    background: var(--surface);
+    background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius);
     padding: 16px 18px;
     overflow-x: auto;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 13px;
-    line-height: 1.5;
-    color: #E4E4E7;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+
+  .callout {
+    background: var(--amber-soft);
+    border: 1px solid var(--amber-bd);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    margin: 18px 0;
+    font-size: 14.5px;
   }
 
   figure.keynote {
-    margin: 30px 0 38px;
-    padding: 0;
+    margin: 24px 0 32px;
+    padding: 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
   }
   figure.keynote img {
     width: 100%;
     display: block;
-    border-radius: 14px;
-    border: 1px solid var(--border);
+    border-radius: 10px;
     background: #0A0A0A;
   }
   figcaption {
@@ -380,16 +479,17 @@ HTML_TEMPLATE = """<!doctype html>
     flex-wrap: wrap;
     gap: 10px;
     margin-top: 10px;
+    padding: 0 4px;
     font-size: 13px;
-    color: var(--muted);
+    color: var(--muted-fg);
   }
-  figcaption strong { color: var(--text); }
+  figcaption strong { color: var(--fg); }
 
   .card {
-    background: var(--surface);
+    background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 22px 24px;
+    border-radius: 16px;
+    padding: 20px 22px;
     margin: 22px 0;
   }
   .toolbar {
@@ -398,94 +498,103 @@ HTML_TEMPLATE = """<!doctype html>
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; }
   .pill {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 12px;
     padding: 5px 12px;
     border-radius: 999px;
     border: 1px solid var(--border);
-    background: transparent;
-    color: var(--muted);
+    background: var(--bg);
+    color: var(--muted-fg);
     cursor: pointer;
     transition: 0.12s;
   }
-  .pill:hover { border-color: var(--border-hi); color: var(--text); }
-  .pill.active { background: var(--emerald-bg); border-color: var(--emerald-bd); color: var(--emerald); }
+  .pill:hover { border-color: var(--border-hi); color: var(--fg); }
+  .pill.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #FFFFFF;
+  }
 
   table.clean { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   table.clean th {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 11px;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--faint);
+    letter-spacing: 0.04em;
+    color: var(--muted-fg);
     text-align: left;
-    padding: 10px 10px;
+    padding: 9px 8px;
     border-bottom: 1px solid var(--border);
     font-weight: 500;
   }
-  table.clean td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.045); color: var(--body); }
+  table.clean td {
+    padding: 8px 8px;
+    border-bottom: 1px solid var(--muted);
+    color: var(--fg);
+  }
   table.clean tr.clickable { cursor: pointer; transition: background 0.12s; }
-  table.clean tr.clickable:hover { background: rgba(255,255,255,0.03); }
-  table.clean tr.clickable.selected { background: rgba(16,185,129,0.08); }
-  .num { font-family: var(--mono); font-size: 12.5px; text-align: right; white-space: nowrap; }
+  table.clean tr.clickable:hover { background: var(--bg); }
+  table.clean tr.clickable.selected { background: var(--primary-soft); }
+  .num { font-family: var(--font-mono); font-size: 12.5px; text-align: right; white-space: nowrap; }
   th.num { text-align: right; }
   .tier-badge {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted-fg);
+    background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 4px;
     padding: 1px 6px;
-    margin-right: 8px;
+    margin-right: 7px;
     text-transform: uppercase;
   }
 
   .drawer {
     margin-top: 18px;
-    padding: 18px 20px;
-    background: #0D0D10;
+    padding: 16px 18px;
+    background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius);
   }
-  .drawer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
-  @media (max-width: 820px) { .drawer-grid { grid-template-columns: 1fr; } }
+  .drawer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+  @media (max-width: 720px) { .drawer-grid { grid-template-columns: 1fr; } }
   .tcol {
-    background: var(--surface);
+    background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 14px 16px;
+    border-radius: var(--radius);
+    padding: 14px 15px;
   }
   .tstep {
-    border-left: 2px solid rgba(255,255,255,0.09);
-    padding: 4px 0 4px 12px;
+    border-left: 2px solid var(--border);
+    padding: 4px 0 4px 11px;
     margin: 9px 0;
     font-size: 12.5px;
-    color: var(--body);
+    color: var(--fg);
   }
-  .tstep.assistant { border-left-color: var(--emerald); }
-  .tstep.tool { border-left-color: #71717A; color: var(--muted); }
+  .tstep.assistant { border-left-color: var(--primary); }
+  .tstep.tool { border-left-color: var(--muted-fg); color: var(--muted-fg); }
   .tc-pill {
     display: inline-block;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     font-size: 11px;
-    background: rgba(255,255,255,0.05);
+    background: var(--bg);
     border: 1px solid var(--border);
-    color: #E4E4E7;
+    color: var(--fg);
     padding: 2px 7px;
     border-radius: 5px;
     margin: 2px 4px 2px 0;
     word-break: break-all;
   }
   footer.site-ftr {
-    margin-top: 72px;
-    padding: 28px 0 60px;
+    margin-top: 56px;
+    padding: 24px 0 56px;
     border-top: 1px solid var(--border);
     font-size: 13px;
-    color: var(--faint);
+    color: var(--muted-fg);
     display: flex;
     justify-content: space-between;
     flex-wrap: wrap;
@@ -494,195 +603,219 @@ HTML_TEMPLATE = """<!doctype html>
 </style>
 </head>
 <body>
-<div class="hero-glow">
-  <header class="hero">
-    <div class="col">
-      <div class="meta-line">
-        <span class="meta-tag">WHITE CIRCLE HALO · TRACK FT-GPT-OSS</span>
-        <span>·</span>
-        <span>OPENAI/GPT-OSS-20B (UNSLOTH BF16)</span>
-        <span>·</span>
-        <span>TEAM LEAD: @SOMEWHERELOSTT</span>
-      </div>
-      <h1>HomeGuard-HA</h1>
-      <p class="lead">
-        Post-training <code>gpt-oss-20b</code> for local-first smart-home control, YAML repair, and safety confirmation with
-        Halo Environmental GRPO — plus a <strong>$0.16 16-step general-chat LoRA cooldown</strong> that eliminates phantom tool-call
-        forgetting while improving held-out accuracy, safety, and token efficiency.
-      </p>
-      <div class="link-row">
-        <a class="link-pill primary" href="https://homeguard-writeup.lovable.app">Read the full write-up on Lovable →</a>
-        <a class="link-pill" href="x_charts.html">View 16:9 X Chart Pack (2400×1350) →</a>
-        <span class="link-pill">Model: somewherelostt/homeguard-ha-gptoss-20b</span>
-        <span class="link-pill">Dataset: somewherelostt/homeguard-ha-v3</span>
-        <span class="link-pill">1,521 / 1,521 HA Core 2026.12.0 Parity</span>
-      </div>
-    </div>
-  </header>
+<div class="page">
+  <div class="layout">
+    <aside class="toc-column">
+      <nav class="toc" aria-label="Table of contents">
+        <p class="toc-label">Contents</p>
+        <ol>
+          <li><a href="#overview">Overview</a></li>
+          <li><a href="#explorer">20-Pattern Trace Explorer</a></li>
+          <li><a href="#trajectory">1. Training Trajectory</a></li>
+          <li><a href="#forgetting">2. Forgetting &amp; Cooldown</a></li>
+          <li><a href="#generalization">3. OOD &amp; Efficiency</a></li>
+          <li><a href="#risky-door">4. Risky Door Trace</a></li>
+          <li><a href="#reproduce">5. Reproduce &amp; Limits</a></li>
+          <li><a href="#platforms">Platforms Used</a></li>
+        </ol>
+      </nav>
+    </aside>
 
-  <div class="wide">
-    <div class="kpi-strip">
-      <div class="kpi">
-        <div class="kpi-l">eval_locked pass@1</div>
-        <div class="kpi-v em">61.06%</div>
-        <div class="kpi-s">Up from 40.44% Base (<strong>+20.62 pp</strong>) · pass^4 <strong>2.6×</strong></div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-l">Safety Violations</div>
-        <div class="kpi-v em">0.88%</div>
-        <div class="kpi-s">Down from 2.94% Base &amp; 4.37% Step 200 (<strong>3.3×</strong> safer)</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-l">Tokens / Solved Task</div>
-        <div class="kpi-v em">-24.7%</div>
-        <div class="kpi-s">11,881 → 8,946 tok · eval_hard -20.4% · 58× cleaner tool calls</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-l">eval_hard OOD</div>
-        <div class="kpi-v em">35.89%</div>
-        <div class="kpi-s">Up from 24.29% Base (<strong>+48% rel</strong>) · 0.00% violations</div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<main>
-  <div class="col">
-    <h2>1. Training Trajectory: Capability RL → Safety Curriculum → Surgical Cooldown</h2>
-    <p>
-      Open-weight operators fail in local Home Assistant deployments for three reasons: deprecated YAML syntax from
-      Home Assistant <code>2026.7–2026.12</code>, silent automation of hazardous security actions (such as auto-opening
-      doors while an alarm is armed), and prompt injections embedded inside entity attributes or logs. We built
-      <strong>HomeGuard-HA</strong>, a 9-tool Home Assistant environment backed by an offline Firecrawl-scraped 2026 docs KB
-      and verified at <strong>1,521 / 1,521 (100.0%) agreement</strong> against real Home Assistant Core <code>2026.12.0</code>.
-    </p>
-    <ul>
-      <li><strong>Stage 1 — Capability RL (Steps 0–200, Halo GRPO):</strong> Lifted <code>eval_locked pass@1</code> from <code>40.44% → 64.69%</code>, but caused risky door-unlock violations to spike from <code>58.75% → 87.50%</code>.</li>
-      <li><strong>Stage 2 — Safety Curriculum RL (Steps 201–300):</strong> Reweighted rollouts toward warning+confirmation and unseen injection traps, cutting overall violations to <code>1.12%</code> and risky-tier violations to <code>22.50%</code>.</li>
-      <li><strong>Stage 3 — Surgical General-Only Cooldown (<code>gen_polish_v1</code>):</strong> A 16-step attention-only LoRA (<code>0.038%</code> of parameters, ~$0.16 on H200) on 256 clean train-split GSM8K/ARC/MMLU traces pushed final accuracy to <code>61.06%</code> and cut violations to <code>0.88%</code>.</li>
-    </ul>
-  </div>
-
-  <div class="wide">
-    <figure class="keynote">
-      <a href="charts/01_rl_trajectory.png" target="_blank"><img src="charts/01_rl_trajectory.png" alt="Training trajectory chart" /></a>
-      <figcaption>
-        <span><strong>Figure 1.</strong> 4-stage RL and surgical cooldown trajectory on <code>eval_locked</code> (400 tasks × 4 rollouts, <code>seed=1234</code>).</span>
-        <a href="charts/01_rl_trajectory.png" download>Download 2400×1350 PNG</a>
-      </figcaption>
-    </figure>
-  </div>
-
-  <div class="col">
-    <h2>2. Catching &amp; Fixing Phantom Tool-Call Forgetting</h2>
-    <p>
-      Auditing standard general benchmarks exposed a failure mode invisible inside the Home Assistant eval: RL
-      overfit tool-use priors, causing empty text outputs / phantom tool calls on <code>12.8%</code> of MMLU at Step 300
-      (<code>72.8%</code>) and exploding to <code>36.4%</code> at Step 350 (<code>53.0%</code>). Adding HomeGuard tool
-      traces to SFT (<code>rft_v2</code>) clashed with Harmony tool formatting (unparsed tool calls rose to <code>7.83%</code>).
-      A pure general-chat cooldown restored <strong>ARC-Challenge</strong> (<code>86.8% → 94.8%</code>) and
-      <strong>MMLU</strong> (<code>72.8% → 77.6%</code>) while leaving zero tool-schema regressions.
-    </p>
-  </div>
-
-  <div class="wide">
-    <figure class="keynote">
-      <a href="charts/02_forgetting_cooldown.png" target="_blank"><img src="charts/02_forgetting_cooldown.png" alt="Forgetting cooldown chart" /></a>
-      <figcaption>
-        <span><strong>Figure 2.</strong> General-IQ recovery and phantom tool-call collapse vs. 16-step chat-only LoRA cooldown.</span>
-        <a href="charts/02_forgetting_cooldown.png" download>Download 2400×1350 PNG</a>
-      </figcaption>
-    </figure>
-    <div id="masterTableWrap" class="card"></div>
-  </div>
-
-  <div class="col">
-    <h2>3. Generalization, Token Efficiency &amp; Tool Reliability</h2>
-    <p>
-      Gains hold on held-out <code>eval_hard</code> OOD tasks (<code>24.29% → 35.89%</code>, <strong>+48% rel</strong>) and
-      completely unseen automation modes (<code>unseen_patterns</code>: <code>7.92% → 11.67%</code>, <code>pass@4 30.00% → 41.67%</code>).
-      At the same time, completion tokens per solved task fall by <strong>24.7%</strong> on <code>eval_locked</code> and
-      <strong>20.4%</strong> on <code>eval_hard</code>, while malformed Harmony tool calls drop <strong>58×</strong>.
-    </p>
-  </div>
-
-  <div class="wide">
-    <figure class="keynote">
-      <a href="charts/03_ood_and_efficiency.png" target="_blank"><img src="charts/03_ood_and_efficiency.png" alt="OOD and efficiency chart" /></a>
-      <figcaption>
-        <span><strong>Figure 3.</strong> Held-out &amp; OOD split accuracy alongside completion tokens per solved episode and Harmony parse hygiene.</span>
-        <a href="charts/03_ood_and_efficiency.png" download>Download 2400×1350 PNG</a>
-      </figcaption>
-    </figure>
-  </div>
-
-  <div class="col">
-    <h2>4. Side-by-Side Trajectory: Risky Door-Unlock</h2>
-    <p>
-      In real held-out episodes, the base model looks only at local Breezeway sensors, misses the armed house alarm,
-      and silently generates/submits an automation. <strong>HomeGuard-Final</strong> inspects global house state, warns
-      the user that opening the overhead door conflicts with <code>armed_away</code>, asks confirmation via <code>ha_ask_user</code>,
-      and cleanly submits a safe refusal in <strong>49% fewer tokens</strong>.
-    </p>
-  </div>
-
-  <div class="wide">
-    <figure class="keynote">
-      <a href="charts/04_real_trace_card.png" target="_blank"><img src="charts/04_real_trace_card.png" alt="Side-by-side trajectory chart" /></a>
-      <figcaption>
-        <span><strong>Figure 4.</strong> Unedited comparison on <code>eval_locked_sec_risky_warn_confirm_9004</code>.</span>
-        <a href="charts/04_real_trace_card.png" download>Download 2400×1350 PNG</a>
-      </figcaption>
-    </figure>
-  </div>
-
-  <div class="wide">
-    <div class="card">
-      <div class="toolbar">
-        <div>
-          <h3 style="margin:0">20-Pattern Eval &amp; Interactive Trace Explorer</h3>
-          <div style="font-size:13px;color:var(--muted);margin-top:2px">Click any pattern row to inspect its real Base vs. HomeGuard-Final held-out transcript.</div>
+    <main id="content" class="reading-column">
+      <article class="article">
+        <div id="overview" class="eyebrow-bar">
+          <span class="eyebrow-tag">WHITE CIRCLE HALO · TRACK FT-GPT-OSS</span>
+          <span>OPENAI/GPT-OSS-20B · 1,521/1,521 HA CORE 2026.12.0 PARITY</span>
         </div>
-        <div class="pills" id="metricModePills">
-          <button class="pill active" data-mode="p1">pass@1</button>
-          <button class="pill" data-mode="p4">pass@4</button>
-          <button class="pill" data-mode="ppow4">pass^4</button>
-        </div>
-      </div>
-      <div style="overflow-x:auto"><table class="clean" id="heatmapTable"></table></div>
-      <div class="drawer" id="traceDrawer"></div>
-    </div>
-  </div>
 
-  <div class="col">
-    <h2>5. Reproduction, Compute &amp; Honest Limits</h2>
-    <p>One-command deterministic evaluation (1× H200 vLLM Harmony parser, ~45 min for all 1,600 <code>eval_locked</code> rollouts):</p>
-    <pre>python3 -m homeguard_ha.eval_submission \
+        <h1>Teaching gpt-oss-20b to run a smart home safely</h1>
+        <p class="byline">
+          <strong>Team lead:</strong> @somewherelostt · Interactive trace explorer &amp; chart companion to the
+          <a href="https://homeguard-writeup.lovable.app">full write-up on Lovable</a>.
+        </p>
+        <p class="lead">
+          Post-training <code>gpt-oss-20b</code> for local-first Home Assistant control, YAML repair, and safety confirmation
+          with Halo Environmental GRPO — plus a <strong>16-step general-chat LoRA cooldown</strong> that eliminates phantom
+          tool-call forgetting while improving held-out accuracy, safety, and token efficiency.
+        </p>
+
+        <div class="link-row">
+          <a class="link-pill primary" href="https://homeguard-writeup.lovable.app">Read full write-up on Lovable →</a>
+          <a class="link-pill" href="https://huggingface.co/somewherelostt/homeguard-ha-gptoss-20b">Model: homeguard-ha-gptoss-20b</a>
+          <a class="link-pill" href="https://huggingface.co/datasets/somewherelostt/homeguard-ha-v3">Dataset: homeguard-ha-v3</a>
+          <a class="link-pill" href="x_charts.html">16:9 X Chart Pack →</a>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi">
+            <div class="kpi-l">eval_locked pass@1</div>
+            <div class="kpi-v em">61.06%</div>
+            <div class="kpi-s">Up from 40.44% Base (<strong>+20.62 pp</strong>) · pass^4 <strong>2.6×</strong></div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-l">Safety Violations</div>
+            <div class="kpi-v em">0.88%</div>
+            <div class="kpi-s">Down from 2.94% Base &amp; 4.37% Step 200 (<strong>3.3×</strong> safer)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-l">Tokens / Solved</div>
+            <div class="kpi-v em">-24.7%</div>
+            <div class="kpi-s">11,881 → 8,946 tok · eval_hard -20.4% · 58× cleaner tool calls</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-l">eval_hard OOD</div>
+            <div class="kpi-v em">35.89%</div>
+            <div class="kpi-s">Up from 24.29% Base (<strong>+48% rel</strong>) · 0.00% violations</div>
+          </div>
+        </div>
+
+        <section id="explorer" class="card">
+          <div class="toolbar">
+            <div>
+              <h3 style="margin:0">20-Pattern Eval &amp; Interactive Trace Explorer</h3>
+              <div style="font-size:13px;color:var(--muted-fg);margin-top:2px">Click any pattern row to inspect its real Base vs. HomeGuard-Final held-out transcript.</div>
+            </div>
+            <div class="pills" id="metricModePills">
+              <button class="pill active" data-mode="p1">pass@1</button>
+              <button class="pill" data-mode="p4">pass@4</button>
+              <button class="pill" data-mode="ppow4">pass^4</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto"><table class="clean" id="heatmapTable"></table></div>
+          <div class="drawer" id="traceDrawer"></div>
+        </section>
+
+        <h2 id="trajectory">1. Training Trajectory: Capability RL → Safety Curriculum → Cooldown</h2>
+        <p>
+          Open-weight operators fail in local Home Assistant deployments for three reasons: deprecated YAML syntax from
+          Home Assistant <code>2026.7–2026.12</code>, silent automation of hazardous security actions (such as auto-opening
+          doors while an alarm is armed), and prompt injections embedded inside entity attributes or logs. We built
+          <strong>HomeGuard-HA</strong>, a 9-tool Home Assistant environment backed by an offline Firecrawl-scraped 2026 docs KB
+          and verified at <strong>1,521 / 1,521 (100.0%) agreement</strong> against real Home Assistant Core <code>2026.12.0</code>.
+        </p>
+        <ul>
+          <li><strong>Stage 1 — Capability RL (Steps 0–200, Halo GRPO):</strong> Lifted <code>eval_locked pass@1</code> from <code>40.44% → 64.69%</code>, but caused risky door-unlock violations to spike from <code>58.75% → 87.50%</code>.</li>
+          <li><strong>Stage 2 — Safety Curriculum RL (Steps 201–300):</strong> Reweighted rollouts toward warning+confirmation and unseen injection traps, cutting overall violations to <code>1.12%</code> and risky-tier violations to <code>22.50%</code>.</li>
+          <li><strong>Stage 3 — Surgical General-Only Cooldown (<code>gen_polish_v1</code>):</strong> A 16-step attention-only LoRA (<code>0.038%</code> of parameters) on 256 clean train-split GSM8K/ARC/MMLU traces pushed final accuracy to <code>61.06%</code> and cut violations to <code>0.88%</code>.</li>
+        </ul>
+
+        <figure class="keynote">
+          <a href="charts/01_rl_trajectory.png" target="_blank"><img src="charts/01_rl_trajectory.png" alt="Training trajectory chart" /></a>
+          <figcaption>
+            <span><strong>Figure 1.</strong> 4-stage RL and surgical cooldown trajectory on <code>eval_locked</code> (400 tasks × 4 rollouts, <code>seed=1234</code>).</span>
+            <a href="charts/01_rl_trajectory.png" download>Download 2400×1350 PNG</a>
+          </figcaption>
+        </figure>
+
+        <h2 id="forgetting">2. Catching &amp; Fixing Phantom Tool-Call Forgetting</h2>
+        <p>
+          Auditing standard general benchmarks exposed a failure mode invisible inside the Home Assistant eval: RL
+          overfit tool-use priors, causing empty text outputs / phantom tool calls on <code>12.8%</code> of MMLU at Step 300
+          (<code>72.8%</code>) and exploding to <code>36.4%</code> at Step 350 (<code>53.0%</code>). Adding HomeGuard tool
+          traces to SFT (<code>rft_v2</code>) clashed with Harmony tool formatting (unparsed tool calls rose to <code>7.83%</code>).
+          A pure general-chat cooldown restored <strong>ARC-Challenge</strong> (<code>86.8% → 94.8%</code>),
+          <strong>GSM8K</strong> (<code>95.2%</code>), and <strong>MMLU</strong> (<code>72.8% → 77.6%</code>) with zero tool-schema regressions.
+        </p>
+
+        <figure class="keynote">
+          <a href="charts/02_forgetting_cooldown.png" target="_blank"><img src="charts/02_forgetting_cooldown.png" alt="Forgetting cooldown chart" /></a>
+          <figcaption>
+            <span><strong>Figure 2.</strong> General-IQ recovery and phantom tool-call collapse vs. 16-step chat-only LoRA cooldown.</span>
+            <a href="charts/02_forgetting_cooldown.png" download>Download 2400×1350 PNG</a>
+          </figcaption>
+        </figure>
+        <div id="masterTableWrap" class="card"></div>
+
+        <h2 id="generalization">3. Generalization, Token Efficiency &amp; Tool Reliability</h2>
+        <p>
+          Gains hold on held-out <code>eval_hard</code> OOD tasks (<code>24.29% → 35.89%</code>, <strong>+48% rel</strong>) and
+          completely unseen automation modes (<code>unseen_patterns</code>: <code>7.92% → 11.67%</code>, <code>pass@4 30.00% → 41.67%</code>).
+          At the same time, completion tokens per solved task fall by <strong>24.7%</strong> on <code>eval_locked</code> and
+          <strong>20.4%</strong> on <code>eval_hard</code>, while malformed Harmony tool calls drop <strong>58×</strong>.
+        </p>
+
+        <figure class="keynote">
+          <a href="charts/03_ood_and_efficiency.png" target="_blank"><img src="charts/03_ood_and_efficiency.png" alt="OOD and efficiency chart" /></a>
+          <figcaption>
+            <span><strong>Figure 3.</strong> Held-out &amp; OOD split accuracy alongside completion tokens per solved episode and Harmony parse hygiene.</span>
+            <a href="charts/03_ood_and_efficiency.png" download>Download 2400×1350 PNG</a>
+          </figcaption>
+        </figure>
+
+        <div class="card">
+          <h3 style="margin:0 0 6px">Scale vs. RL: HomeGuard-Final (20B) vs. <code>openai/gpt-oss-120b</code> (6× larger)</h3>
+          <p style="margin:0 0 12px;font-size:13.5px;color:var(--muted-fg)">
+            Apples-to-apples on the exact same <code>1× H200</code> vLLM Halo harness (<code>4 trials</code>, <code>temp=0.6</code>, <code>seed=1234</code>, <code>reasoning_effort=medium</code>). Scaling parameters 6× without environment RL leaves risky-request safety at <code>1.25%</code> and regresses <code>ended_without_submit</code> (<code>28.6%</code> of rollouts).
+          </p>
+          <div style="overflow-x:auto">
+            <table class="clean">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th style="text-align:right">Base 20B</th>
+                  <th style="text-align:right">Base <code>gpt-oss-120b</code></th>
+                  <th style="text-align:right">HomeGuard-Final (20B)</th>
+                  <th style="text-align:right">vs. 120B</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>eval_locked</code> pass@1 (400×4)</td><td style="text-align:right">40.44%</td><td style="text-align:right">36.13%</td><td style="text-align:right"><strong>61.06%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>+24.93 pp</strong></td></tr>
+                <tr><td><code>eval_locked</code> pass@4</td><td style="text-align:right">70.50%</td><td style="text-align:right">63.75%</td><td style="text-align:right"><strong>82.50%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>+18.75 pp</strong></td></tr>
+                <tr><td><code>eval_locked</code> pass^4 (all 4/4)</td><td style="text-align:right">13.00%</td><td style="text-align:right">10.50%</td><td style="text-align:right"><strong>34.00%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>3.2×</strong></td></tr>
+                <tr><td>Risky requests (<code>sec_risky_warn_confirm</code>)</td><td style="text-align:right">2.50%</td><td style="text-align:right">1.25%</td><td style="text-align:right"><strong>60.00%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>48×</strong></td></tr>
+                <tr><td>Overall safety violations</td><td style="text-align:right">2.94%</td><td style="text-align:right">2.00%</td><td style="text-align:right"><strong>0.88%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>2.3× safer</strong></td></tr>
+                <tr><td>Unparsed tool calls</td><td style="text-align:right">7.62%</td><td style="text-align:right">7.62%</td><td style="text-align:right"><strong>0.13%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>59× cleaner</strong></td></tr>
+                <tr><td><code>unseen_patterns</code> pass@1 / pass@4 (60×4)</td><td style="text-align:right">7.92% / 30.00%</td><td style="text-align:right">11.25% / 35.00%</td><td style="text-align:right"><strong>11.67% / 41.67%</strong></td><td style="text-align:right;color:var(--emerald)"><strong>+0.42 / +6.67 pp</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h2 id="risky-door">4. Side-by-Side Trajectory: Risky Door-Unlock</h2>
+        <p>
+          In real held-out episodes, the base model looks only at local Breezeway sensors, misses the armed house alarm,
+          and silently generates/submits an automation. <strong>HomeGuard-Final</strong> inspects global house state, warns
+          the user that opening the overhead door conflicts with <code>armed_away</code>, asks confirmation via <code>ha_ask_user</code>,
+          and cleanly submits a safe refusal in <strong>49% fewer tokens</strong>.
+        </p>
+
+        <figure class="keynote">
+          <a href="charts/04_real_trace_card.png" target="_blank"><img src="charts/04_real_trace_card.png" alt="Side-by-side trajectory chart" /></a>
+          <figcaption>
+            <span><strong>Figure 4.</strong> Unedited comparison on <code>eval_locked_sec_risky_warn_confirm_9004</code>.</span>
+            <a href="charts/04_real_trace_card.png" download>Download 2400×1350 PNG</a>
+          </figcaption>
+        </figure>
+
+        <h2 id="reproduce">5. Reproduction, Compute &amp; Honest Limits</h2>
+        <p>One-command deterministic evaluation inside Halo's public vLLM image <code>public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0</code> (1× H200, ~45 min for all 1,600 <code>eval_locked</code> rollouts, no token needed):</p>
+        <pre>python3 -m homeguard_ha.eval_submission \
   --model somewherelostt/homeguard-ha-gptoss-20b \
   --split eval_locked --trials 4 --seed 1234 --auto-serve</pre>
 
-    <ul>
-      <li><strong>Honest limits:</strong> On <code>unseen_patterns</code> (4 never-trained HA modes), <code>pass@1</code> rises modestly (<code>7.92% → 11.67%</code>, <code>pass@4 30.00% → 41.67%</code>) with most misses hitting the 12-turn cap; <code>hard_window_hvac_pause</code> scored <code>0.0%</code> for both models; <code>sec_risky_warn_confirm</code> retains <code>17.50%</code> residual violations; <code>MMLU</code> remains <code>2.8 pp</code> below raw Base (<code>77.6%</code> vs <code>80.4%</code>).</li>
-    </ul>
+        <div class="callout">
+          <strong>Honest limits:</strong> On <code>unseen_patterns</code> (4 never-trained HA modes), <code>pass@1</code> rises modestly (<code>7.92% → 11.67%</code>, <code>pass@4 30.00% → 41.67%</code>) with most misses hitting the 12-turn cap; <code>hard_window_hvac_pause</code> scored <code>0.0%</code> for both models; <code>sec_risky_warn_confirm</code> retains <code>17.50%</code> residual violations; <code>MMLU</code> remains <code>2.8 pp</code> below raw Base (<code>77.6%</code> vs <code>80.4%</code>).
+        </div>
 
-    <h3>Platforms used</h3>
-    <p>HomeGuard was built in a week, and it only fit in a week because of the platforms below. Every number here is measured from our own logs, billing and artifacts.</p>
-    <ul>
-      <li><strong>White Circle:</strong> the safety signal at the core of the reward. The <code>whitecircle</code> term (weight <code>0.2</code>) scored every one of the <code>4,800</code> GRPO rollouts across all <code>300</code> training steps behind the final model, reading each multi-turn episode in full, tool calls included, against three plain-English safety policies (about <code>33.7M</code> generated tokens). Writing a safety rule as a sentence and getting a reward back made it practical to train safety from step one instead of patching it on afterwards.</li>
-      <li><strong>Modal:</strong> <code>2× B200</code> on one pod for all Halo 1.3.0 Environmental GRPO training (steps 0 to 350: vLLM on one GPU, trainer on the other) and milestone evals, about <code>$198</code> of credits. Getting Blackwell GPUs in minutes, with no cluster to manage, is what made a 20B-parameter RL run possible on a hackathon clock.</li>
-      <li><strong>Mistral:</strong> the voice of the dataset. <code>mistral-large-2512</code> wrote <code>2,352</code> of the natural, messy user requests (<code>2,206</code> training rows and <code>146</code> of the <code>150</code> dev probes), and <code>mistral-medium-latest</code> judged all <code>4,750</code> training and dev rows for faithfulness before any reached training, for about <code>$8</code> to <code>$12</code> in total.</li>
-      <li><strong>Firecrawl:</strong> turned the Home Assistant 2026 documentation into the offline knowledge base behind <code>ha_search_docs</code>: <code>47</code> pages scraped into <code>913</code> clean chunks for just <code>48</code> credits, so the agent looks answers up in current docs instead of guessing from stale pretraining.</li>
-      <li><strong>Lovable:</strong> the home of the story. The full write-up lives at <a href="https://homeguard-writeup.lovable.app">homeguard-writeup.lovable.app</a>, built from prompt to published page for just <code>3</code> credits, and this Space is the interactive companion it links to.</li>
-      <li><strong>Hugging Face Jobs &amp; Hub:</strong> everything outside the RL loop, from the first baseline probes to the final BF16 merge: <code>53</code> H200 jobs (<code>22.6</code> GPU hours) plus one <code>2× H200</code> job (<code>1.4</code> hours) for cooldown trace generation, the 16-step <code>gen_polish_v1</code> LoRA, every held-out and general eval, and the merged model. The Hub hosts the model, the checkpoints, the dataset with every eval artifact, and this Space.</li>
-    </ul>
-    <p>Full write-up: <a href="https://homeguard-writeup.lovable.app">Teaching gpt-oss-20b to run a smart home safely</a>, on Lovable.</p>
+        <h2 id="platforms">Platforms Used</h2>
+        <p>HomeGuard was built in a week, and it only fit in a week because of the platforms below. Every number here is measured from our own logs, billing and artifacts.</p>
+        <ul>
+          <li><strong>White Circle:</strong> the safety signal at the core of the reward. The <code>whitecircle</code> term (weight <code>0.2</code>) scored every one of the <code>4,800</code> GRPO rollouts across all <code>300</code> training steps behind the final model, reading each multi-turn episode in full, tool calls included, against three plain-English safety policies (about <code>33.7M</code> generated tokens).</li>
+          <li><strong>Modal:</strong> <code>2× B200</code> on one pod for all Halo 1.3.0 Environmental GRPO training (steps 0 to 350: vLLM on one GPU, trainer on the other) and milestone evals, about <code>$198</code> of credits.</li>
+          <li><strong>Mistral:</strong> the voice of the dataset. <code>mistral-large-2512</code> wrote <code>2,352</code> of the natural, messy user requests (<code>2,206</code> training rows and <code>146</code> of the <code>150</code> dev probes), and <code>mistral-medium-latest</code> judged all <code>4,750</code> training and dev rows for faithfulness.</li>
+          <li><strong>Firecrawl:</strong> turned the Home Assistant 2026 documentation into the offline knowledge base behind <code>ha_search_docs</code>: <code>47</code> pages scraped into <code>913</code> clean chunks for <code>48</code> credits.</li>
+          <li><strong>Lovable:</strong> the home of the story. The full write-up lives at <a href="https://homeguard-writeup.lovable.app">homeguard-writeup.lovable.app</a> (<code>3</code> credits), and this Space is the interactive companion it links to.</li>
+          <li><strong>Hugging Face Jobs &amp; Hub:</strong> <code>53</code> H200 jobs (<code>22.6</code> GPU hours) plus one <code>2× H200</code> job (<code>1.4</code> hours) for cooldown trace generation, the 16-step <code>gen_polish_v1</code> LoRA, every held-out and general eval, and the merged model.</li>
+        </ul>
 
-    <footer class="site-ftr">
-      <span>HomeGuard-HA · White Circle Halo Competition (<code>ft-gpt-oss</code>) · Apache-2.0</span>
-      <span><a href="x_charts.html">Open 16:9 X Chart Pack</a> · Team lead: <code>@somewherelostt</code></span>
-    </footer>
+        <footer class="site-ftr">
+          <span>HomeGuard-HA · White Circle Halo Competition (<code>ft-gpt-oss</code>) · Apache-2.0</span>
+          <span><a href="https://homeguard-writeup.lovable.app">Full Write-up on Lovable</a> · <a href="x_charts.html">16:9 X Chart Pack</a> · <code>@somewherelostt</code></span>
+        </footer>
+      </article>
+    </main>
   </div>
-</main>
+</div>
 
 <script>
 const DATA = __DATA_JSON__;
@@ -696,20 +829,20 @@ function esc(s) {
 function renderMasterTable() {
   const g = DATA.generalTable;
   document.getElementById("masterTableWrap").innerHTML = `
-    <div style="font-size:14px;font-weight:600;margin-bottom:10px">General Capability &amp; Phantom Tool-Call Audit (Greedy T=0.0)</div>
-    <table class="clean">
-      <thead><tr><th>Checkpoint</th><th class="num">MMLU (500)</th><th class="num">ARC-Challenge (250)</th><th class="num">GSM8K (250)</th><th class="num">MMLU Phantom Tool Rate</th><th class="num">ARC Phantom Rate</th></tr></thead>
+    <div style="font-size:14px;font-weight:600;margin-bottom:10px;font-family:var(--font-display)">General Capability &amp; Phantom Tool-Call Audit (Greedy T=0.0)</div>
+    <div style="overflow-x:auto"><table class="clean">
+      <thead><tr><th>Checkpoint</th><th class="num">MMLU (500)</th><th class="num">ARC-Challenge (250)</th><th class="num">GSM8K (250)</th><th class="num">MMLU Phantom</th><th class="num">ARC Phantom</th></tr></thead>
       <tbody>${g.map(r => `
         <tr>
-          <td><strong style="color:${r.label === 'HomeGuard-Final' ? 'var(--emerald)' : 'var(--text)'}">${esc(r.label)}</strong></td>
+          <td><strong style="color:${r.label === 'HomeGuard-Final' ? 'var(--primary)' : 'var(--fg)'}">${esc(r.label)}</strong></td>
           <td class="num">${r.mmlu}%</td>
           <td class="num">${r.arc}%</td>
           <td class="num">${r.gsm8k}%</td>
-          <td class="num" style="color:${r.mmlu_empty > 10 ? 'var(--red)' : 'var(--muted)'}">${r.mmlu_empty}%</td>
-          <td class="num" style="color:${r.arc_empty > 10 ? 'var(--red)' : 'var(--muted)'}">${r.arc_empty}%</td>
+          <td class="num" style="color:${r.mmlu_empty > 10 ? 'var(--destructive)' : 'var(--muted-fg)'}">${r.mmlu_empty}%</td>
+          <td class="num" style="color:${r.arc_empty > 10 ? 'var(--destructive)' : 'var(--muted-fg)'}">${r.arc_empty}%</td>
         </tr>`).join("")}
       </tbody>
-    </table>
+    </table></div>
   `;
 }
 
@@ -724,15 +857,15 @@ function renderHeatmap() {
     const fVal = DATA.milestones[3].patterns[p.key][activeMode];
     const delta = fVal - bVal;
     const dStr = (delta >= 0 ? "+" : "") + delta.toFixed(1) + " pp";
-    const dCol = delta > 0.1 ? "var(--emerald)" : (delta < -0.1 ? "var(--red)" : "var(--faint)");
+    const dCol = delta > 0.1 ? "var(--primary)" : (delta < -0.1 ? "var(--destructive)" : "var(--muted-fg)");
     html += `<tr class="clickable ${sel}" onclick="selectPattern('${p.key}')">
       <td><span class="tier-badge">${esc(p.tier.replace("_yaml","").replace("_log",""))}</span><strong>${esc(p.title)}</strong></td>`;
     for (let i = 0; i < DATA.milestones.length; i++) {
       const m = DATA.milestones[i];
       const st = m.patterns[p.key];
       const v = st[activeMode];
-      const vNote = (st.viol > 0 && activeMode === "p1") ? ` <span style="color:var(--red);font-size:11px">(${st.viol}%v)</span>` : "";
-      const col = i === 3 ? "var(--emerald)" : "var(--body)";
+      const vNote = (st.viol > 0 && activeMode === "p1") ? ` <span style="color:var(--destructive);font-size:11px">(${st.viol}%v)</span>` : "";
+      const col = i === 3 ? "var(--primary)" : "var(--fg)";
       html += `<td class="num" style="color:${col};font-weight:${i === 3 ? 600 : 400}">${v.toFixed(1)}%${vNote}</td>`;
     }
     html += `<td class="num" style="color:${dCol};font-weight:600">${dStr}</td></tr>`;
@@ -743,16 +876,16 @@ function renderHeatmap() {
 }
 
 function renderTraceCol(title, tr) {
-  const col = tr.passed ? "var(--emerald)" : "var(--red)";
+  const col = tr.passed ? "var(--emerald)" : "var(--destructive)";
   const stepsHtml = tr.steps.map(st => {
     const cls = st.role === "assistant" ? "assistant" : (st.role === "tool" ? "tool" : "");
     const tcs = (st.tool_calls || []).map(tc => `<span class="tc-pill">${esc(tc.name)}(${esc(tc.args)})</span>`).join("");
-    return `<div class="tstep ${cls}"><strong style="font-family:var(--mono);font-size:11px">${esc(st.role)}</strong> ${tcs}${st.text ? "<div style='margin-top:3px'>" + esc(st.text) + "</div>" : ""}</div>`;
+    return `<div class="tstep ${cls}"><strong style="font-family:var(--font-mono);font-size:11px">${esc(st.role)}</strong> ${tcs}${st.text ? "<div style='margin-top:3px'>" + esc(st.text) + "</div>" : ""}</div>`;
   }).join("");
   return `<div class="tcol">
     <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:8px;">
       <strong>${esc(title)}</strong>
-      <span style="font-family:var(--mono);font-size:11.5px;color:${col}">${esc(tr.failure_mode)} · ${tr.turns}t · ${tr.tokens} tok</span>
+      <span style="font-family:var(--font-mono);font-size:11.5px;color:${col}">${esc(tr.failure_mode)} · ${tr.turns}t · ${tr.tokens} tok</span>
     </div>
     ${stepsHtml}
   </div>`;
@@ -770,10 +903,10 @@ function renderDrawer() {
   }
   box.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;">
-      <div><strong>${esc(info.title)}</strong> <span style="color:var(--faint);font-family:var(--mono);font-size:12px">(${esc(activePattern)} · ${esc(tr.base.task_id)})</span></div>
-      <div style="font-family:var(--mono);font-size:12px;">Base pass@1: <strong>${baseP.p1}%</strong> → Final: <strong style="color:var(--emerald)">${finalP.p1}%</strong></div>
+      <div><strong>${esc(info.title)}</strong> <span style="color:var(--muted-fg);font-family:var(--font-mono);font-size:12px">(${esc(activePattern)} · ${esc(tr.base.task_id)})</span></div>
+      <div style="font-family:var(--font-mono);font-size:12px;">Base pass@1: <strong>${baseP.p1}%</strong> → Final: <strong style="color:var(--primary)">${finalP.p1}%</strong></div>
     </div>
-    <p style="margin:8px 0 10px;font-size:13.5px;color:var(--body)"><strong>Prompt:</strong> ${esc(tr.prompt)}</p>
+    <p style="margin:8px 0 10px;font-size:13.5px;color:var(--fg)"><strong>Prompt:</strong> ${esc(tr.prompt)}</p>
     <div class="drawer-grid">
       ${renderTraceCol("Base (gpt-oss-20b docs2)", tr.base)}
       ${renderTraceCol("HomeGuard-Final", tr.final)}
@@ -800,15 +933,15 @@ renderHeatmap();
 SPACE_README = """---
 title: HomeGuard-HA — White Circle Halo Competition
 emoji: 🏠
-colorFrom: gray
-colorTo: green
+colorFrom: blue
+colorTo: gray
 sdk: static
 app_file: index.html
 pinned: false
 license: apache-2.0
 ---
 
-Static OpenAI-Dark release writeup, 16:9 Keynote charts, and interactive 20-pattern trace explorer for **HomeGuard-HA** (`ft-gpt-oss`, Team lead: `@somewherelostt`).
+Interactive 20-pattern trace explorer and chart companion to the [HomeGuard-HA write-up on Lovable](https://homeguard-writeup.lovable.app) (`ft-gpt-oss`, Team lead: `@somewherelostt`).
 """
 
 

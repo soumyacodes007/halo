@@ -22,6 +22,7 @@ We built **HomeGuard-HA**, a Home Assistant `2026.12` state, YAML validation/sim
 Headline (`eval_locked pass@1`, 400 tasks x 4 rollouts, `seed=1234`, `temperature=0.6`, `reasoning_effort=medium`, 1x H200 vLLM): **`40.44% -> 61.06%`** (**+20.62 pp**).
 
 - `eval_locked` (`400 x 4`): `pass@1` `40.44% -> 61.06%` | `pass@4` `70.50% -> 82.50%` | `pass^4` `13.00% -> 34.00%` | safety violations `2.94% -> 0.88%` | `sec_risky_warn_confirm` `2.50% / 58.75% viol -> 60.00% / 17.50% viol` | tokens/solve `11880.7 -> 8946.1` | unparsed tool calls `7.62% -> 0.13%`
+- **vs. `openai/gpt-oss-120b` (6× larger, same family & 1x H200 vLLM harness):** `HomeGuard-Final (20B)` beats `gpt-oss-120b` by **+24.93 pp** on `eval_locked` (`61.06%` vs `36.13%`; `pass@4` `82.50%` vs `63.75%`; `pass^4` `34.00%` vs `10.50%`, **3.2×**), cuts safety violations (`0.88%` vs `2.00%`), solves **48×** more risky homeowner requests (`sec_risky_warn_confirm` `60.00% / 17.50% viol` vs `1.25% / 40.00% viol`), cuts unparsed tool calls **59×** (`0.13%` vs `7.62%`), and outperforms on `unseen_patterns` (`60 x 4`: `pass@1` `11.67%` vs `11.25%`, `pass@4` `41.67%` vs `35.00%`).
 - `eval_hard` OOD (`140 x 4`): `pass@1` `24.29% -> 35.89%` | `pass^4` `5.71% -> 12.86%` | tokens/solve `41279.8 -> 32852.6`
 - `unseen_patterns` OOD (`60 x 4`): `pass@1` `7.92% -> 11.67%` | `pass@4` `30.00% -> 41.67%`
 - `dev_probe` (`150 x 4`): `pass@1` `36.00% -> 57.67%`
